@@ -1,12 +1,37 @@
 # Frenchie Configuration
 
-## Required environment
+Frenchie has two surfaces:
+
+- Frenchie Kit MCP tools require `FRENCHIE_API_KEY`.
+- Frenchie Method workflow commands can run as text-only skills without an API key.
+
+Install skills alongside MCP tools:
+
+```bash
+npx @lab94/frenchie install
+```
+
+Initialize optional Method config:
+
+```bash
+npx @lab94/frenchie install --init-method
+```
+
+This creates `.frenchie/method.config.json` and `.frenchie/.gitignore`. Frenchie does not edit the root `.gitignore`.
+
+## Required environment for Kit
 
 - `FRENCHIE_API_KEY`
 
 ## Recommended MCP setup: stdio (local)
 
-`npx @lab94/frenchie install --api-key fr_...` wires up stdio MCP for the detected agent. The installer writes the MCP config file for your agent and copies the skill files.
+`npx @lab94/frenchie install` wires up stdio MCP for the detected agent and copies the skill files. Then run `npx @lab94/frenchie login` to add `FRENCHIE_API_KEY` through the browser device-code flow.
+
+Fallback if you already have a key:
+
+```bash
+npx @lab94/frenchie install --api-key fr_...
+```
 
 The generated MCP entry looks like this (JSON form, used by Claude Code / Cursor / Antigravity / Windsurf / VS Code / Gemini CLI / Claude Desktop):
 
@@ -15,7 +40,7 @@ The generated MCP entry looks like this (JSON form, used by Claude Code / Cursor
   "mcpServers": {
     "frenchie": {
       "command": "npx",
-      "args": ["-y", "@lab94/frenchie@0.3.1", "mcp"],
+      "args": ["-y", "@lab94/frenchie@0.4.4", "mcp"],
       "env": { "FRENCHIE_API_KEY": "fr_..." }
     }
   }
@@ -27,7 +52,7 @@ TOML form (Codex, `.codex/config.toml` or `~/.codex/config.toml`):
 ```toml
 [mcp_servers.frenchie]
 command = "npx"
-args = ["-y", "@lab94/frenchie@0.3.1", "mcp"]
+args = ["-y", "@lab94/frenchie@0.4.4", "mcp"]
 
 [mcp_servers.frenchie.env]
 FRENCHIE_API_KEY = "fr_..."
@@ -41,14 +66,14 @@ Zed uses `context_servers` instead of `mcpServers`:
     "frenchie": {
       "source": "custom",
       "command": "npx",
-      "args": ["-y", "@lab94/frenchie@0.3.1", "mcp"],
+      "args": ["-y", "@lab94/frenchie@0.4.4", "mcp"],
       "env": { "FRENCHIE_API_KEY": "fr_..." }
     }
   }
 }
 ```
 
-The `@0.3.1` pin matches the installer's own version. `install` bakes this in automatically so the spawned server can never drift from the installer that wrote the config. If you hand-wrote a config without a version pin and see stdio returning full markdown, re-run `install` or bump your pin manually — unpinned `@lab94/frenchie` lets npx serve a stale cached bundle.
+The version pin matches the installer's own version. `install` bakes this in automatically so the spawned server can never drift from the installer that wrote the config. If you hand-wrote a config without a version pin and see stdio returning full markdown, re-run `install` or bump your pin manually — unpinned `@lab94/frenchie` lets npx serve a stale cached bundle.
 
 In stdio mode, agents can pass `file_path` directly. The local MCP server auto-saves results to `.frenchie/<name>/`.
 
@@ -102,3 +127,71 @@ Download URLs expire in 15 minutes. Results are auto-deleted from the server aft
 
 - Prefer environment-based API key configuration over passing `api_key` on every tool call.
 - Use `api_key` per call only when the host tool cannot inject environment variables.
+
+## Method config
+
+Default `.frenchie/method.config.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "artifactRoot": ".frenchie/docs/feature",
+  "knowledgeRoot": ".frenchie/docs/knowledge",
+  "templates": {
+    "root": ".frenchie/templates",
+    "fallbackToBuiltIn": true
+  },
+  "worktree": {
+    "enabled": true,
+    "root": "../",
+    "pathPattern": "{repo}-{feature}",
+    "branchPrefix": "feature/"
+  },
+  "release": {
+    "enabled": true,
+    "requireApproval": true
+  },
+  "review": {
+    "crossModel": "off"
+  },
+  "strictness": {
+    "orchestrator": "strict",
+    "directSkills": "warn-and-continue"
+  },
+  "language": {
+    "conversation": "auto",
+    "artifacts": "auto"
+  },
+  "commands": {
+    "preferPrefixedAliases": false
+  },
+  "skillTriggers": {
+    "frenchie-method": [],
+    "method-check": [],
+    "redo": [],
+    "prepare-feature": [],
+    "documenting-code": [],
+    "requirement": [],
+    "qa-analysis": [],
+    "design": [],
+    "security-review": [],
+    "sa-analysis": [],
+    "task-plan": [],
+    "implement": [],
+    "run-test": [],
+    "walkthrough": [],
+    "create-pr": [],
+    "pr-review": [],
+    "quality-score": [],
+    "fix-review": [],
+    "systematic-debug": [],
+    "release-check": [],
+    "release": [],
+    "job-done": []
+  }
+}
+```
+
+`skillTriggers` is a discoverability map for optional agent skills. Keys are Method commands without the leading slash. Values are installed skill names the agent should invoke before running that command; unknown skills should be reported and skipped. Empty arrays are intentional slots so non-power users can see where to add team skills. Defaults are empty because Frenchie cannot assume which skills a user's agent has installed; teams can opt in, for example `"requirement": ["brainstorming"]`.
+
+Commit policy is user-controlled. Commit `method.config.json` when the team wants shared Method behavior; commit feature artifacts when agents and teammates should share workflow state; ignore `.frenchie/` for local-only state.

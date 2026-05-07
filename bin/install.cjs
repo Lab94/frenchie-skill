@@ -9,6 +9,10 @@
  *   npx @lab94/frenchie install --all              — install for every supported agent
  *   npx @lab94/frenchie install --global           — allow writes to $HOME configs
  *   npx @lab94/frenchie install --api-key fr_...   — seed the MCP config with an API key (re-runs reuse the existing key automatically)
+ *   npx @lab94/frenchie install --init-method      — create .frenchie/method.config.json
+ *   npx @lab94/frenchie install --no-init-method   — skip Method config initialization
+ *   npx @lab94/frenchie install --non-interactive  — never prompt
+ *   npx @lab94/frenchie login                      — create an API key and write MCP config
  *   npx @lab94/frenchie list                       — list bundled skills
  *   npx @lab94/frenchie setup                      — print MCP setup instructions
  *   npx @lab94/frenchie update                     — re-run installers for already-installed agents
@@ -22,8 +26,10 @@ const readline = require("readline");
 const { execFileSync } = require("child_process");
 
 const SKILLS_DIR = path.join(__dirname, "..", "skills");
+const METHOD_DIR = path.join(__dirname, "..", "method");
 const PROJECT_ROOT = process.cwd();
 const HOME = os.homedir();
+const SECRET_FILE_MODE = 0o600;
 
 // Pin the package spec in every MCP config we write. Unpinned `@lab94/frenchie`
 // lets npx serve whatever is cached — users who upgraded the installer still
@@ -45,7 +51,9 @@ function hasFlag(flag) {
 function flagValue(flag) {
   const idx = rawFlags.indexOf(flag);
   if (idx === -1) return null;
-  return rawFlags[idx + 1] ?? null;
+  const value = rawFlags[idx + 1];
+  if (!value || value.startsWith("--")) return null;
+  return value;
 }
 
 const DRY_RUN = hasFlag("--dry-run");
@@ -53,6 +61,205 @@ const INSTALL_ALL = hasFlag("--all");
 const GLOBAL_MODE = hasFlag("--global");
 const AGENT_FLAG = flagValue("--agent");
 const CLI_API_KEY = flagValue("--api-key");
+const INIT_METHOD = hasFlag("--init-method");
+const NO_INIT_METHOD = hasFlag("--no-init-method");
+const NON_INTERACTIVE = hasFlag("--non-interactive");
+const METHOD_ARTIFACT_LANGUAGE = flagValue("--method-artifact-language");
+const DEVICE_LOGIN_API_BASE_URL = (process.env.FRENCHIE_API_BASE_URL || "https://api.getfrenchie.dev").replace(/\/+$/, "");
+const HELP_FLAG = hasFlag("--help") || hasFlag("-h");
+
+// KNOWN_FLAGS lists every flag the installer accepts. Surfacing unknowns helps
+// users spot typos like `--api-keys fr_...` (extra "s") that would otherwise
+// silently leave the install unauthenticated.
+const KNOWN_FLAGS = new Set([
+  "--dry-run",
+  "--all",
+  "--global",
+  "--agent",
+  "--api-key",
+  "--init-method",
+  "--no-init-method",
+  "--non-interactive",
+  "--method-artifact-language",
+  "--help",
+  "-h"
+]);
+
+// Flags that consume the next argv as their value — used by detectUnknownFlags
+// so it doesn't mistake a flag value (e.g. "fr_..." after --api-key) for an
+// unknown flag.
+const FLAGS_WITH_VALUES = new Set(["--agent", "--api-key", "--method-artifact-language"]);
+
+function detectUnknownFlags() {
+  const unknown = [];
+  for (let i = 0; i < rawFlags.length; i += 1) {
+    const arg = rawFlags[i];
+    if (!arg.startsWith("-")) continue;
+    if (KNOWN_FLAGS.has(arg)) {
+      if (FLAGS_WITH_VALUES.has(arg)) i += 1;
+      continue;
+    }
+    unknown.push(arg);
+  }
+  return unknown;
+}
+
+// Suggest a known flag when a user types something close. Catches the
+// common typo class (--api-keys → --api-key, --globl → --global) without
+// changing the warn-and-continue policy.
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = new Array(b.length + 1);
+  const curr = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j += 1) prev[j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j += 1) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function suggestKnownFlag(unknownFlag) {
+  let best = null;
+  for (const known of KNOWN_FLAGS) {
+    if (known === "-h") continue;
+    const distance = levenshtein(unknownFlag, known);
+    if (distance > 2) continue;
+    if (!best || distance < best.distance) {
+      best = { flag: known, distance };
+    }
+  }
+  return best ? best.flag : null;
+}
+
+function warnUnknownFlags() {
+  const unknown = detectUnknownFlags();
+  if (unknown.length === 0) return;
+  for (const flag of unknown) {
+    const suggestion = suggestKnownFlag(flag);
+    if (suggestion) {
+      console.warn(`! Unknown flag: ${flag}. Did you mean \`${suggestion}\`?`);
+    } else {
+      console.warn(`! Unknown flag: ${flag}`);
+    }
+  }
+  console.warn(`  Run \`npx @lab94/frenchie ${command || "help"} --help\` for the full flag list.`);
+  console.warn(`  Continuing — Frenchie does not block on unknown flags.`);
+  console.warn();
+}
+
+const METHOD_CONFIG = {
+  schemaVersion: 1,
+  artifactRoot: ".frenchie/docs/feature",
+  knowledgeRoot: ".frenchie/docs/knowledge",
+  templates: {
+    root: ".frenchie/templates",
+    fallbackToBuiltIn: true
+  },
+  worktree: {
+    enabled: true,
+    root: "../",
+    pathPattern: "{repo}-{feature}",
+    branchPrefix: "feature/"
+  },
+  release: {
+    enabled: true,
+    requireApproval: true
+  },
+  review: {
+    crossModel: "off"
+  },
+  strictness: {
+    orchestrator: "strict",
+    directSkills: "warn-and-continue"
+  },
+  language: {
+    conversation: "auto",
+    artifacts: "auto"
+  },
+  commands: {
+    preferPrefixedAliases: false
+  },
+  skillTriggers: {
+    "frenchie-method": [],
+    "method-check": [],
+    redo: [],
+    "prepare-feature": [],
+    "documenting-code": [],
+    requirement: [],
+    "qa-analysis": [],
+    design: [],
+    "security-review": [],
+    "sa-analysis": [],
+    "task-plan": [],
+    implement: [],
+    "run-test": [],
+    walkthrough: [],
+    "create-pr": [],
+    "pr-review": [],
+    "quality-score": [],
+    "fix-review": [],
+    "systematic-debug": [],
+    "release-check": [],
+    release: [],
+    "job-done": []
+  }
+};
+
+const METHOD_GITIGNORE = "cache/\ntmp/\nasync/\n*.log\n*.local.json\n";
+
+const METHOD_COMMAND_ALIASES = {
+  "qa-analysis.md": ["test-case.md", "frenchie-qa-analysis.md", "frenchie-test-case.md"],
+  "sa-analysis.md": ["implementation-plan.md", "frenchie-sa-analysis.md", "frenchie-implementation-plan.md"],
+  "pr-review.md": ["review-pr.md", "frenchie-pr-review.md", "frenchie-review-pr.md"],
+  "systematic-debug.md": ["debug.md", "fix-bug.md", "frenchie-systematic-debug.md", "frenchie-debug.md", "frenchie-fix-bug.md"],
+  "method-check.md": ["frenchie-method-check.md"],
+  "prepare-feature.md": ["frenchie-prepare-feature.md"],
+  "documenting-code.md": ["frenchie-documenting-code.md"],
+  "requirement.md": ["frenchie-requirement.md"],
+  "design.md": ["frenchie-design.md"],
+  "security-review.md": ["frenchie-security-review.md"],
+  "task-plan.md": ["frenchie-task-plan.md"],
+  "implement.md": ["frenchie-implement.md"],
+  "run-test.md": ["frenchie-run-test.md"],
+  "walkthrough.md": ["frenchie-walkthrough.md"],
+  "create-pr.md": ["frenchie-create-pr.md"],
+  "quality-score.md": ["frenchie-quality-score.md"],
+  "fix-review.md": ["frenchie-fix-review.md"],
+  "release-check.md": ["frenchie-release-check.md"],
+  "release.md": ["frenchie-release.md"],
+  "job-done.md": ["frenchie-job-done.md"]
+};
+
+const PRD_METHOD_COMMAND_FILES = [
+  "refine-requirement.md",
+  "user-story.md",
+  "scope-check.md",
+  "open-questions.md",
+  "stakeholder-summary.md",
+  "impact-analysis.md",
+  "api-design.md",
+  "db-design.md",
+  "architecture-review.md",
+  "risk-analysis.md",
+  "regression-test.md",
+  "e2e-scenario.md",
+  "test-data.md",
+  "bug-repro.md",
+  "write-unit-test.md",
+  "update-docs.md",
+  "performance-review.md",
+  "rollback-plan.md",
+  "changelog.md",
+  "incident-report.md",
+  "postmortem.md"
+];
 
 // ─── Agent registry ───────────────────────────────────────────────────────────
 
@@ -81,6 +288,14 @@ function antigravityGlobalPath() {
 }
 
 const DOCS_BASE = "https://getfrenchie.dev/docs/tools";
+
+const AGENT_ALIASES = {
+  "claude-code": "claude"
+};
+
+function normalizeAgentKey(key) {
+  return AGENT_ALIASES[key] || key;
+}
 
 const AGENTS_TIER_A = {
   claude: {
@@ -134,7 +349,8 @@ const AGENTS_TIER_A = {
       invocations: ["/frenchie TOR.pdf", "@frenchie ocr TOR.pdf", "OCR TOR.pdf with Frenchie"],
       docsUrl: `${DOCS_BASE}/codex`,
       notes: [
-        "The MCP panel labels frenchie as \"Auth unsupported\" — that's informational, not an error. stdio env-var auth works fine."
+        "The MCP panel labels frenchie as \"Auth unsupported\" — that's informational, not an error. stdio env-var auth works fine.",
+        "Codex Method slash commands are installed as wrapper skills; restart Codex, then use /requirement or fall back to `Frenchie Method requirement ...`."
       ]
     }
   },
@@ -308,8 +524,108 @@ function readSkillBody(skillName) {
   return content.replace(/^---[\s\S]*?---\n*/, "").trim();
 }
 
+function readInstallInstructions() {
+  const parts = [readSkillBody("frenchie"), readSkillBody("frenchie-method")].filter(Boolean);
+  return parts.join("\n\n---\n\n");
+}
+
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function copyMethodCommands(destDir) {
+  const commandsSrc = path.join(METHOD_DIR, "commands");
+  if (!fs.existsSync(commandsSrc)) return;
+  fs.mkdirSync(destDir, { recursive: true });
+  const prdRouter = path.join(commandsSrc, "prd-router.md");
+  for (const file of fs.readdirSync(commandsSrc)) {
+    if (!file.endsWith(".md")) continue;
+    const sourcePath = path.join(commandsSrc, file);
+    copyCommandFile(sourcePath, path.join(destDir, file));
+    for (const aliasFile of METHOD_COMMAND_ALIASES[file] ?? []) {
+      copyCommandFile(sourcePath, path.join(destDir, aliasFile));
+    }
+  }
+  if (fs.existsSync(prdRouter)) {
+    for (const file of PRD_METHOD_COMMAND_FILES) {
+      copyCommandFile(prdRouter, path.join(destDir, file));
+      copyCommandFile(prdRouter, path.join(destDir, `frenchie-${file}`));
+    }
+  }
+}
+
+function codexMethodSkillDescription(commandName, canonicalCommandName) {
+  const readable = canonicalCommandName.replace(/-/g, " ");
+  if (commandName === canonicalCommandName) {
+    return `Frenchie Method command for /${commandName} (${readable}).`;
+  }
+  return `Frenchie Method alias for /${canonicalCommandName}.`;
+}
+
+function writeCodexMethodCommandSkill(destRoot, commandName, canonicalFile) {
+  if (commandName === "frenchie-method") return;
+  const canonicalCommandName = canonicalFile.replace(/\.md$/, "");
+  const destDir = path.join(destRoot, commandName);
+  const destPath = path.join(destDir, "SKILL.md");
+  const description = codexMethodSkillDescription(commandName, canonicalCommandName);
+  const triggerKey = canonicalCommandName === "prd-router" ? commandName : canonicalCommandName;
+  const content = `---
+name: ${commandName}
+description: ${description}
+---
+
+# Frenchie Method Command: /${commandName}
+
+This is a Codex wrapper skill for Frenchie Method command \`/${commandName}\`.
+Codex exposes slash entrypoints by skill name, while Claude Code reads
+\`.claude/commands/*.md\` directly.
+
+When invoked:
+
+1. Treat the user's message as a Frenchie Method command invocation.
+2. Read \`.agents/skills/frenchie-method/SKILL.md\` for Method runtime rules.
+3. Read \`.agents/skills/frenchie-method/method/commands/${canonicalFile}\` and follow that command.
+4. Read \`.frenchie/method.config.json.skillTriggers["${triggerKey}"]\`; if absent and this is an alias, also check \`.skillTriggers["${canonicalCommandName}"]\`.
+5. Preserve the exact invoked command name \`/${commandName}\` in chat output or artifact notes when relevant.
+
+\`/frenchie\` is Frenchie Kit, not Method. Do not route \`/frenchie\` here.
+`;
+
+  fs.mkdirSync(destDir, { recursive: true });
+  fs.writeFileSync(destPath, content);
+  console.log(`  + ${path.relative(PROJECT_ROOT, destPath)}`);
+}
+
+function installCodexMethodCommandSkills(destRoot) {
+  const commandsSrc = path.join(METHOD_DIR, "commands");
+  if (!fs.existsSync(commandsSrc)) return;
+  for (const file of fs.readdirSync(commandsSrc)) {
+    if (!file.endsWith(".md")) continue;
+    if (file === "prd-router.md") continue;
+    const commandName = file.replace(/\.md$/, "");
+    writeCodexMethodCommandSkill(destRoot, commandName, file);
+    for (const aliasFile of METHOD_COMMAND_ALIASES[file] ?? []) {
+      writeCodexMethodCommandSkill(destRoot, aliasFile.replace(/\.md$/, ""), file);
+    }
+  }
+  const prdRouter = path.join(commandsSrc, "prd-router.md");
+  if (fs.existsSync(prdRouter)) {
+    for (const file of PRD_METHOD_COMMAND_FILES) {
+      writeCodexMethodCommandSkill(destRoot, file.replace(/\.md$/, ""), "prd-router.md");
+      writeCodexMethodCommandSkill(destRoot, `frenchie-${file.replace(/\.md$/, "")}`, "prd-router.md");
+    }
+  }
+}
+
+function copyCommandFile(sourcePath, destPath) {
+  fs.copyFileSync(sourcePath, destPath);
+  console.log(`  + ${path.relative(PROJECT_ROOT, destPath)}`);
+}
+
+function copyMethodSourceDepth(destDir) {
+  const dest = path.join(destDir, "method");
+  copyDir(METHOD_DIR, dest);
+  console.log(`  + ${path.relative(PROJECT_ROOT, dest)}/`);
 }
 
 const SKILL_MARKER_START = "<!-- frenchie-skill -->";
@@ -362,6 +678,7 @@ function installClaudeSkill(dryRun) {
 
   if (dryRun) {
     console.log("  [plan] copy .claude/commands/*.md");
+    console.log("  [plan] copy Method commands into .claude/commands/");
     console.log("  [plan] upsert .claude/instructions.md");
     return;
   }
@@ -371,7 +688,8 @@ function installClaudeSkill(dryRun) {
     fs.copyFileSync(path.join(commandsSrc, file), path.join(commandsDir, file));
     console.log(`  + .claude/commands/${file}`);
   }
-  upsertBlock(instructionsFile, readSkillBody("frenchie"));
+  copyMethodCommands(commandsDir);
+  upsertBlock(instructionsFile, readInstallInstructions());
 }
 
 function installCursorSkill(dryRun) {
@@ -380,16 +698,21 @@ function installCursorSkill(dryRun) {
     console.log("  [plan] upsert .cursorrules");
     return;
   }
-  upsertBlock(rulesFile, readSkillBody("frenchie"));
+  upsertBlock(rulesFile, readInstallInstructions());
 }
 
 function installCodexSkill(dryRun) {
   const agentsFile = projectPath("AGENTS.md");
   const codexSkillDir = projectPath(".agents", "skills", "frenchie");
+  const codexMethodSkillDir = projectPath(".agents", "skills", "frenchie-method");
   const canonicalSkill = path.join(SKILLS_DIR, "frenchie", "SKILL.md");
+  const methodSkill = path.join(SKILLS_DIR, "frenchie-method", "SKILL.md");
 
   if (dryRun) {
     console.log("  [plan] copy .agents/skills/frenchie/SKILL.md");
+    console.log("  [plan] copy .agents/skills/frenchie-method/SKILL.md");
+    console.log("  [plan] copy Method source into .agents/skills/frenchie-method/method/");
+    console.log("  [plan] write Codex Method command wrapper skills into .agents/skills/");
     console.log("  [plan] upsert AGENTS.md");
     return;
   }
@@ -397,7 +720,12 @@ function installCodexSkill(dryRun) {
   fs.mkdirSync(codexSkillDir, { recursive: true });
   fs.copyFileSync(canonicalSkill, path.join(codexSkillDir, "SKILL.md"));
   console.log(`  + .agents/skills/frenchie/SKILL.md`);
-  upsertBlock(agentsFile, readSkillBody("frenchie"));
+  fs.mkdirSync(codexMethodSkillDir, { recursive: true });
+  fs.copyFileSync(methodSkill, path.join(codexMethodSkillDir, "SKILL.md"));
+  console.log(`  + .agents/skills/frenchie-method/SKILL.md`);
+  copyMethodSourceDepth(codexMethodSkillDir);
+  installCodexMethodCommandSkills(projectPath(".agents", "skills"));
+  upsertBlock(agentsFile, readInstallInstructions());
 }
 
 function installWindsurfSkill(dryRun) {
@@ -406,7 +734,7 @@ function installWindsurfSkill(dryRun) {
     console.log("  [plan] upsert .windsurfrules");
     return;
   }
-  upsertBlock(rulesFile, readSkillBody("frenchie"));
+  upsertBlock(rulesFile, readInstallInstructions());
 }
 
 function installAntigravitySkill(dryRun) {
@@ -420,7 +748,7 @@ function installVSCodeSkill(dryRun) {
     return;
   }
   fs.mkdirSync(path.dirname(instructionsFile), { recursive: true });
-  upsertBlock(instructionsFile, readSkillBody("frenchie"));
+  upsertBlock(instructionsFile, readInstallInstructions());
 }
 
 function installGeminiSkill(dryRun) {
@@ -429,7 +757,7 @@ function installGeminiSkill(dryRun) {
     console.log("  [plan] upsert GEMINI.md");
     return;
   }
-  upsertBlock(rulesFile, readSkillBody("frenchie"));
+  upsertBlock(rulesFile, readInstallInstructions());
 }
 
 function installZedSkill(dryRun) {
@@ -438,21 +766,29 @@ function installZedSkill(dryRun) {
     console.log("  [plan] upsert .rules");
     return;
   }
-  upsertBlock(rulesFile, readSkillBody("frenchie"));
+  upsertBlock(rulesFile, readInstallInstructions());
 }
 
 function installGenericAgentSkill(dryRun) {
   const dest = path.join(GENERIC_AGENT.skillDir, "frenchie");
+  const methodDest = path.join(GENERIC_AGENT.skillDir, "frenchie-method");
   const src = path.join(SKILLS_DIR, "frenchie");
+  const methodSrc = path.join(SKILLS_DIR, "frenchie-method");
   const exists = fs.existsSync(dest);
+  const methodExists = fs.existsSync(methodDest);
 
   if (dryRun) {
     console.log(`  [plan] ${exists ? "update" : "install"} .agent/skills/frenchie/`);
+    console.log(`  [plan] ${methodExists ? "update" : "install"} .agent/skills/frenchie-method/`);
+    console.log("  [plan] copy Method source into .agent/skills/frenchie-method/method/");
     return;
   }
 
   copyDir(src, dest);
   console.log(`  + .agent/skills/frenchie/ (${exists ? "updated" : "installed"})`);
+  copyDir(methodSrc, methodDest);
+  console.log(`  + .agent/skills/frenchie-method/ (${methodExists ? "updated" : "installed"})`);
+  copyMethodSourceDepth(methodDest);
 }
 
 // ─── MCP config writers ───────────────────────────────────────────────────────
@@ -517,7 +853,7 @@ function mergeJsonMcpServers(filePath, apiKey, { servers = "mcpServers" } = {}) 
   const existing = readJsonSafe(filePath);
   existing[servers] = existing[servers] || {};
   existing[servers].frenchie = buildMcpEntry(apiKey);
-  writeJson(filePath, existing);
+  writeJson(filePath, existing, { containsApiKey: Boolean(apiKey) });
 }
 
 function mergeJsonZedContextServers(filePath, apiKey) {
@@ -527,7 +863,49 @@ function mergeJsonZedContextServers(filePath, apiKey) {
     source: "custom",
     ...buildMcpEntry(apiKey)
   };
-  writeJson(filePath, existing);
+  writeJson(filePath, existing, { containsApiKey: Boolean(apiKey) });
+}
+
+/**
+ * Upgrade-mode write helper for JSON MCP configs. Unlike `mergeJsonMcpServers`
+ * (which always writes to top-level `mcpServers.frenchie`), this rewrites
+ * every frenchie entry in place — top-level AND any nested under
+ * `projects[<absPath>].mcpServers` (the per-project layout Claude Code uses
+ * when users run `claude mcp add` from inside a project).
+ *
+ * Without this helper, upgrade-mode would create a fresh top-level entry
+ * while leaving the nested 0.3.0 entry under `projects[*]` untouched —
+ * Claude Code in that project would still spawn the cached 0.3.0 server.
+ *
+ * Returns the number of entries actually rewritten.
+ */
+function rewriteAllFrenchieJsonEntries(filePath, apiKey, format) {
+  const existing = readJsonSafe(filePath);
+  const isZed = format === "json-zed-context-servers";
+  const isVscode = format === "json-vscode";
+  const targetKey = isZed ? "context_servers" : isVscode ? "servers" : "mcpServers";
+
+  const containers = [existing];
+  if (existing.projects && typeof existing.projects === "object") {
+    for (const project of Object.values(existing.projects)) {
+      if (project && typeof project === "object") containers.push(project);
+    }
+  }
+
+  let writes = 0;
+  for (const container of containers) {
+    const servers = container[targetKey];
+    if (!servers || typeof servers !== "object") continue;
+    if (!servers.frenchie || typeof servers.frenchie !== "object") continue;
+    const replacement = buildMcpEntry(apiKey);
+    servers.frenchie = isZed
+      ? { source: servers.frenchie.source ?? "custom", ...replacement }
+      : replacement;
+    writes++;
+  }
+
+  if (writes > 0) writeJson(filePath, existing);
+  return writes;
 }
 
 function readJsonSafe(filePath) {
@@ -543,10 +921,14 @@ function readJsonSafe(filePath) {
   }
 }
 
-function writeJson(filePath, data) {
+function writeJson(filePath, data, { containsApiKey = false } = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const existed = fs.existsSync(filePath);
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + "\n");
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: containsApiKey ? SECRET_FILE_MODE : undefined
+  });
+  if (containsApiKey) hardenSecretConfigFile(filePath);
   logWrite(filePath, existed ? "updated" : "installed");
 }
 
@@ -555,16 +937,15 @@ function upsertCodexTomlBlock(filePath, apiKey) {
   if (fs.existsSync(filePath)) existing = fs.readFileSync(filePath, "utf8");
 
   const entry = buildMcpEntry(apiKey);
-  const apiKeyLine = apiKey ? `FRENCHIE_API_KEY = "${apiKey}"` : "# FRENCHIE_API_KEY = \"fr_…\"";
   const blockLines = [
     "[mcp_servers.frenchie]",
     `command = ${JSON.stringify(entry.command)}`,
     `args = ${tomlStringArray(entry.args)}`,
     "",
     "[mcp_servers.frenchie.env]",
-    `PATH = ${JSON.stringify(entry.env.PATH)}`,
-    apiKeyLine
+    `PATH = ${JSON.stringify(entry.env.PATH)}`
   ];
+  if (apiKey) blockLines.push(`FRENCHIE_API_KEY = "${apiKey}"`);
 
   // Replace the existing frenchie block (including any nested `[mcp_servers.frenchie.env]`
   // subtables) rather than just the first header, so reruns stay idempotent.
@@ -572,8 +953,41 @@ function upsertCodexTomlBlock(filePath, apiKey) {
   const next = replaceCodexFrenchieBlock(existing, blockLines);
 
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, next);
+  fs.writeFileSync(filePath, next, {
+    encoding: "utf8",
+    mode: apiKey ? SECRET_FILE_MODE : undefined
+  });
+  if (apiKey) hardenSecretConfigFile(filePath);
   logWrite(filePath, existed ? "updated" : "installed");
+}
+
+function hardenSecretConfigFile(filePath) {
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(filePath, SECRET_FILE_MODE);
+    } catch (err) {
+      console.warn(`  ⚠ Could not restrict permissions on ${displayPath(filePath)}: ${err.message}`);
+    }
+  }
+
+  if (isProjectScopedPath(filePath)) {
+    console.warn(
+      `  ⚠ ${displayPath(filePath)} contains a Frenchie API key. File permissions were set to 0600. ` +
+      "Do not commit this file; prefer `npx @lab94/frenchie login` or `--global` for personal configs."
+    );
+  }
+}
+
+function isProjectScopedPath(filePath) {
+  const relative = path.relative(PROJECT_ROOT, filePath);
+  return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+function displayPath(filePath) {
+  if (isProjectScopedPath(filePath)) {
+    return path.relative(PROJECT_ROOT, filePath);
+  }
+  return filePath.startsWith(HOME) ? filePath.replace(HOME, "~") : filePath;
 }
 
 /**
@@ -657,14 +1071,6 @@ function writeMcpConfig(agent, apiKey, { global }) {
       };
     }
     return { wrote: false, reason: "no MCP config path defined for this agent" };
-  }
-
-  if (!apiKey) {
-    return {
-      wrote: false,
-      reason: `no API key — pass --api-key fr_... (target would be ${target.path.replace(HOME, "~")})`,
-      suggestPath: target.path
-    };
   }
 
   if (target.printOnly) {
@@ -777,8 +1183,10 @@ function redactApiKey(apiKey) {
 }
 
 async function resolveApiKey() {
-  if (CLI_API_KEY) return CLI_API_KEY;
-  if (process.env.FRENCHIE_API_KEY) return process.env.FRENCHIE_API_KEY;
+  if (CLI_API_KEY) return validateSourcedApiKey(CLI_API_KEY, "--api-key");
+  if (process.env.FRENCHIE_API_KEY) {
+    return validateSourcedApiKey(process.env.FRENCHIE_API_KEY, "FRENCHIE_API_KEY");
+  }
 
   const reused = readApiKeyFromExistingConfig();
   if (reused) {
@@ -788,16 +1196,105 @@ async function resolveApiKey() {
     return reused.apiKey;
   }
 
+  if (NON_INTERACTIVE) return null;
   if (!process.stdin.isTTY) return null;
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const answer = await new Promise((resolve) =>
-    rl.question("Frenchie API key (starts with fr_). Leave blank to skip MCP config: ", (v) =>
+    rl.question("Frenchie API key (starts with fr_). Leave blank to write MCP config without an API key; run npx @lab94/frenchie login later: ", (v) =>
       resolve(v.trim())
     )
   );
   rl.close();
-  return answer || null;
+  return answer ? validateSourcedApiKey(answer, "prompted API key") : null;
+}
+
+function validateSourcedApiKey(apiKey, sourceLabel) {
+  if (API_KEY_SHAPE.test(apiKey)) return apiKey;
+  console.error(`! Invalid ${sourceLabel}: expected a Frenchie API key starting with fr_. MCP config writes will be skipped.`);
+  return null;
+}
+
+async function resolveShouldInitMethodConfig() {
+  if (INIT_METHOD && NO_INIT_METHOD) {
+    throw new Error("Use either --init-method or --no-init-method, not both.");
+  }
+  validateMethodArtifactLanguage(METHOD_ARTIFACT_LANGUAGE);
+  if (INIT_METHOD) return true;
+  if (NO_INIT_METHOD || NON_INTERACTIVE || DRY_RUN) return false;
+  if (!process.stdin.isTTY) return false;
+
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise((resolve) =>
+    rl.question("Initialize Frenchie Method config in .frenchie/? [Y/n] ", (v) =>
+      resolve(v.trim().toLowerCase())
+    )
+  );
+  rl.close();
+  return answer === "" || answer === "y" || answer === "yes";
+}
+
+async function resolveMethodArtifactLanguage(shouldInitMethod) {
+  validateMethodArtifactLanguage(METHOD_ARTIFACT_LANGUAGE);
+  if (!shouldInitMethod) return "auto";
+  if (METHOD_ARTIFACT_LANGUAGE) return METHOD_ARTIFACT_LANGUAGE;
+  if (NON_INTERACTIVE || DRY_RUN || !process.stdin.isTTY) return "auto";
+
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise((resolve) =>
+    rl.question("Preferred Method artifact language (auto|en|th) [auto]: ", (v) =>
+      resolve(v.trim().toLowerCase())
+    )
+  );
+  rl.close();
+  return answer || "auto";
+}
+
+function validateMethodArtifactLanguage(value) {
+  if (value && !["auto", "en", "th"].includes(value)) {
+    throw new Error("--method-artifact-language must be one of: auto|en|th");
+  }
+}
+
+function buildMethodConfig(artifactLanguage) {
+  return {
+    ...METHOD_CONFIG,
+    language: {
+      ...METHOD_CONFIG.language,
+      artifacts: artifactLanguage
+    }
+  };
+}
+
+function initMethodConfig(dryRun, { artifactLanguage = "auto" } = {}) {
+  const configPath = projectPath(".frenchie", "method.config.json");
+  const gitignorePath = projectPath(".frenchie", ".gitignore");
+  const methodConfig = buildMethodConfig(artifactLanguage);
+
+  if (dryRun) {
+    console.log("  [plan] create .frenchie/method.config.json");
+    console.log("  [plan] create .frenchie/.gitignore");
+    return { configCreated: false, gitignoreCreated: false };
+  }
+
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const configCreated = !fs.existsSync(configPath);
+  if (configCreated) {
+    fs.writeFileSync(configPath, JSON.stringify(methodConfig, null, 2) + "\n");
+    logWrite(configPath, "installed");
+  } else {
+    console.log("  · Method config already exists: .frenchie/method.config.json");
+  }
+
+  const gitignoreCreated = !fs.existsSync(gitignorePath);
+  if (gitignoreCreated) {
+    fs.writeFileSync(gitignorePath, METHOD_GITIGNORE);
+    logWrite(gitignorePath, "installed");
+  } else {
+    console.log("  · Method .gitignore already exists: .frenchie/.gitignore");
+  }
+
+  return { configCreated, gitignoreCreated };
 }
 
 /**
@@ -937,9 +1434,99 @@ function tomlHasLegacyFrenchieHttp(source) {
   return false;
 }
 
+function printInstallHelp() {
+  console.log(`
+@lab94/frenchie install — install skill files + MCP config
+
+Usage:
+  npx @lab94/frenchie install [options]
+
+Options:
+  --agent <name>             Install for a specific agent (e.g. claude-code, cursor, codex, antigravity, claude-desktop)
+  --all                      Install for every Tier A agent
+  --global                   Allow writes to $HOME MCP configs (required for Antigravity, Claude Desktop)
+  --api-key fr_...           Seed the MCP config with an API key (re-runs reuse the existing key automatically)
+  --init-method              Create .frenchie/method.config.json + .frenchie/.gitignore and print a Method quick-start
+  --no-init-method           Skip Method config initialization
+  --method-artifact-language auto|en|th
+                             Language for Method artifacts when initializing config (default: auto)
+  --non-interactive          Never prompt
+  --dry-run                  Preview what would be installed without touching files
+  -h, --help                 Print this help and exit
+
+Frenchie Method text workflows do not require an API key. \`--api-key\` only
+seeds the MCP config so Frenchie Kit (OCR, transcription, file extraction,
+image generation) is callable without prompting again.
+
+Quick start once installed:
+  /frenchie-method   start an artifact-driven flow
+  /method-check      see the current feature's gate status
+  /requirement       turn a request into a requirement artifact
+  /redo <stage>      mark a stage as needing rework
+
+Codex Desktop exposes slash entrypoints by skill name. The installer writes
+Method wrapper skills such as \`requirement\` and \`qa-analysis\`; restart Codex
+before trying \`/requirement\`. If a host has no slash support, use natural
+language such as \`Frenchie Method requirement ...\`.
+
+See the full flag list and Tier A agent list:  npx @lab94/frenchie help
+`);
+}
+
+function printMethodQuickStart() {
+  console.log(`
+─── Frenchie Method quick start ─────────────────────────────────────────────
+Method config initialized at .frenchie/method.config.json. Try this flow on
+your next change:
+
+  1. /frenchie-method <one-line description of the change>
+     Classifies the task type, picks a workflow, and recommends the next
+     command. Direct command invocation always works too.
+  2. /requirement
+     Turns the request into 01-requirement.md. Auto-creates the feature
+     folder if one doesn't exist yet. The default skillTriggers map leaves
+     command slots empty so teams can opt into their own installed skills.
+  3. /qa-analysis    →  /design (if user-facing)  →  /implement  →  /run-test
+     Each step writes an artifact under .frenchie/docs/feature/<slug>/.
+     Method emits warnings when prereqs are missing but never blocks; you
+     can skip steps with explicit confirmation.
+  4. /pr-review  →  /release-check  →  /release  →  /job-done
+     Method's release gates are advisory; you decide when to ship.
+
+Helpful commands:
+  /method-check      Health check for the active feature
+  /redo <stage>      Mark a stage as needing rework (cascades downstream)
+  /frenchie-method   Always available as the orchestrator entry point
+
+Codex Desktop note:
+  Codex uses skill names for slash entrypoints. This installer wrote Method
+  wrapper skills such as requirement and qa-analysis, so restart Codex before
+  trying /requirement. Immediate fallback:
+  Frenchie Method requirement <your request>
+
+Docs: https://getfrenchie.dev/docs/method
+─────────────────────────────────────────────────────────────────────────────
+`);
+}
+
 async function cmdInstall() {
+  if (HELP_FLAG) {
+    printInstallHelp();
+    return;
+  }
+  warnUnknownFlags();
   if (DRY_RUN) console.log("\nDry run — no files will be written:\n");
   else console.log("\nInstalling Frenchie skills...\n");
+
+  // `install --global` (no --agent, no --all) is upgrade-mode: scan every known
+  // global MCP config path, rewrite the pinned package spec on entries that
+  // already have frenchie, leave everything else alone. First-time global
+  // installs still go through `--agent <name> --global` (or `--all --global`)
+  // to keep "auto-detect never surprise-installs under $HOME" intact.
+  if (GLOBAL_MODE && !AGENT_FLAG && !INSTALL_ALL) {
+    await runGlobalScanInstall();
+    return;
+  }
 
   const targets = resolveInstallTargets();
   if (targets.length === 0) return;
@@ -963,11 +1550,24 @@ async function cmdInstall() {
   const apiKey = await resolveApiKey();
   if (!apiKey) {
     console.warn(
-      "! No API key provided — skill files will still be installed, but MCP config writes will be skipped.\n" +
-      "  First-time setup: pass --api-key fr_... or set FRENCHIE_API_KEY and rerun.\n" +
-      "  Re-installs pick up your existing key automatically, so this usually only happens on the very first run.\n" +
+      "! No API key found — skill files and MCP config will still be installed without FRENCHIE_API_KEY.\n" +
+      "  Run `npx @lab94/frenchie login` to connect Frenchie Kit tools.\n" +
+      "  Fallback: rerun `npx @lab94/frenchie install --api-key fr_...`.\n" +
+      "  Frenchie Method text workflows do not require an API key.\n" +
       "  Common issues: https://getfrenchie.dev/docs/troubleshooting\n"
     );
+  }
+
+  const shouldInitMethod = await resolveShouldInitMethodConfig();
+  const methodArtifactLanguage = await resolveMethodArtifactLanguage(shouldInitMethod);
+  if (shouldInitMethod) {
+    console.log("  [Frenchie Method config]");
+    initMethodConfig(DRY_RUN, { artifactLanguage: methodArtifactLanguage });
+    console.log();
+    if (!DRY_RUN) printMethodQuickStart();
+  } else if (NON_INTERACTIVE && !INIT_METHOD && !NO_INIT_METHOD) {
+    console.log("  · Method config not initialized (non-interactive; pass --init-method to create it).");
+    console.log();
   }
 
   for (const key of targets) {
@@ -988,11 +1588,175 @@ async function cmdInstall() {
   }
 }
 
+/**
+ * Upgrade-mode for `install --global` (no `--agent`, no `--all`). Walks every
+ * Tier A agent's `mcp.global` config, finds entries that already declare a
+ * `frenchie` server, and rewrites them with the current PACKAGE_SPEC + reused
+ * API key. Paths without an existing frenchie entry are left untouched — the
+ * goal is "upgrade what I configured", not "auto-install everything globally".
+ *
+ * First-time global installs are still explicit:
+ *   `install --agent <name> --global --api-key fr_...`  (one agent)
+ *   `install --all --global --api-key fr_...`           (every Tier A agent)
+ */
+async function runGlobalScanInstall() {
+  console.log("Scanning global MCP configs for existing Frenchie entries...\n");
+
+  const candidates = [];
+  const printOnly = [];
+  const skipped = [];
+
+  for (const key of Object.keys(AGENTS_TIER_A)) {
+    const agent = AGENTS_TIER_A[key];
+    const target = agent.mcp?.global;
+    if (!target) continue;
+    if (target.printOnly) {
+      // VS Code Settings (JSON) is a non-file pseudo-path — we can't scan it.
+      // Surface as a manual-update hint when something else gets updated.
+      printOnly.push({ key, agent, target });
+      continue;
+    }
+    if (!fs.existsSync(target.path)) {
+      skipped.push({ key, agent, reason: "no config file" });
+      continue;
+    }
+    if (!hasFrenchieEntryAtPath(target.path, target.format)) {
+      skipped.push({ key, agent, reason: "no frenchie entry" });
+      continue;
+    }
+    candidates.push({ key, agent, target });
+  }
+
+  if (candidates.length === 0) {
+    console.log("No existing Frenchie entries found in global MCP configs.");
+    console.log();
+    console.log("First-time global install:");
+    console.log("  npx @lab94/frenchie install --agent <name> --global --api-key fr_...");
+    console.log("  npx @lab94/frenchie install --all --global --api-key fr_...");
+    console.log();
+    console.log("Or, for project-level install (auto-detects markers in cwd):");
+    console.log("  npx @lab94/frenchie install --api-key fr_...");
+    return;
+  }
+
+  // Rotation case: an explicit `--api-key fr_...` applies to every config
+  // we touch. We deliberately do NOT fall back to `process.env.FRENCHIE_API_KEY`
+  // here — a `FRENCHIE_API_KEY` exported in the user's shell would otherwise
+  // silently overwrite per-file keys, breaking the "preserve each file's own
+  // key" promise (a user who wired Antigravity with one account and Cursor
+  // with another should never see them merged behind their back). To rotate,
+  // pass `--api-key fr_…` explicitly.
+  const explicitKey = CLI_API_KEY || null;
+
+  let updatedCount = 0;
+  for (const { agent, target } of candidates) {
+    console.log(`  [${agent.name}]`);
+    const perFileKey = explicitKey || readApiKeyFromPath(target.path, target.format);
+    if (!perFileKey) {
+      console.log(`  · skipped: existing entry has no FRENCHIE_API_KEY to reuse — pass --api-key fr_... to seed`);
+      console.log();
+      continue;
+    }
+    if (DRY_RUN) {
+      console.log(`  [plan] update ${target.path.replace(HOME, "~")}`);
+      updatedCount++;
+    } else {
+      let writes = 0;
+      switch (target.format) {
+        case "json-mcp-servers":
+        case "json-vscode":
+        case "json-zed-context-servers":
+          writes = rewriteAllFrenchieJsonEntries(target.path, perFileKey, target.format);
+          break;
+        case "toml-codex":
+          upsertCodexTomlBlock(target.path, perFileKey);
+          writes = 1;
+          break;
+        default:
+          console.log(`  · skipped: unknown format ${target.format}`);
+          console.log();
+          continue;
+      }
+      if (writes > 1) {
+        // Claude Code's ~/.claude.json keeps a top-level entry plus one
+        // per-project entry under `projects[<path>].mcpServers`. Surface
+        // the multi-write so users understand both layouts got refreshed.
+        console.log(`  · rewrote ${writes} frenchie entries (top-level + nested under projects[*])`);
+      }
+      updatedCount++;
+    }
+    if (!DRY_RUN) printAgentHint(agent);
+    console.log();
+  }
+
+  if (updatedCount > 0 && printOnly.length > 0) {
+    // VS Code Settings (JSON) is a non-file pseudo-path; we can't detect
+    // whether the user actually has a frenchie entry there. Only mention it
+    // when something else got upgraded, so users on Claude Code-only or
+    // Cursor-only setups don't see noise about an editor they don't use.
+    const snippetKey = explicitKey || "fr_YOUR_KEY";
+    console.log("If you set up Frenchie in VS Code Settings (JSON), update it manually:");
+    for (const { agent, target } of printOnly) {
+      console.log(`  · ${agent.name} → ${target.path}`);
+      console.log(`${indent(formatSnippet(agent, snippetKey), "    ")}`);
+    }
+    console.log();
+  }
+
+  const skippedNoKey = candidates.length - updatedCount;
+  console.log(
+    `Done. ${updatedCount} global config(s) ${DRY_RUN ? "would be updated" : "updated"}. ` +
+    `${skipped.length + skippedNoKey} path(s) skipped (no frenchie entry, file missing, or no API key to reuse).`
+  );
+}
+
+/**
+ * Read the FRENCHIE_API_KEY off a single MCP config file. Used by global
+ * upgrade-mode so each file keeps the key it was set up with — unlike
+ * `readApiKeyFromExistingConfig` which short-circuits on the first match
+ * across all probe paths.
+ */
+function readApiKeyFromPath(filePath, format) {
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    if (format === "toml-codex") {
+      const key = tomlReadFrenchieApiKey(raw);
+      return key && API_KEY_SHAPE.test(key) ? key : null;
+    }
+    const parsed = JSON.parse(raw);
+    const frenchie = findFrenchieServerEntry(parsed);
+    const key = frenchie?.env?.FRENCHIE_API_KEY;
+    if (typeof key === "string" && API_KEY_SHAPE.test(key)) return key;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns true when `filePath` parses as the expected MCP-config format AND
+ * contains a `frenchie` server entry. Used by `runGlobalScanInstall` to decide
+ * which paths are upgrade candidates vs. "leave alone, no Frenchie here".
+ */
+function hasFrenchieEntryAtPath(filePath, format) {
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    if (format === "toml-codex") {
+      return /^\s*\[mcp_servers\.frenchie(?:\.[^\]]+)?\]\s*$/m.test(raw);
+    }
+    const parsed = JSON.parse(raw);
+    return findFrenchieServerEntry(parsed) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function resolveInstallTargets() {
   if (AGENT_FLAG) {
-    if (AGENTS_TIER_A[AGENT_FLAG]) return [AGENT_FLAG];
-    if (TIER_B[AGENT_FLAG]) return [AGENT_FLAG];
-    if (AGENT_FLAG === "agent" || AGENT_FLAG === "generic") return ["generic"];
+    const agentKey = normalizeAgentKey(AGENT_FLAG);
+    if (AGENTS_TIER_A[agentKey]) return [agentKey];
+    if (TIER_B[agentKey]) return [agentKey];
+    if (agentKey === "agent" || agentKey === "generic") return ["generic"];
     console.error(`Unknown agent: "${AGENT_FLAG}"`);
     console.log("\nAvailable agents:");
     console.log("  Tier A (auto-install): " + Object.keys(AGENTS_TIER_A).join(", "));
@@ -1035,6 +1799,15 @@ function runTierAInstall(key, apiKey) {
         `    ${mcpResult.printOnly ? "snippet" : "example entry"}:\n${indent(formatSnippet(agent, apiKey || "fr_YOUR_KEY"), "    ")}`
       );
     }
+  } else if (mcpResult.path) {
+    // Logging the touched MCP config makes it visible to the user which file
+    // the installer just wrote — earlier silent merges meant users could not
+    // tell whether their MCP entry actually landed.
+    const displayPath = mcpResult.path.startsWith(HOME)
+      ? mcpResult.path.replace(HOME, "~")
+      : path.relative(PROJECT_ROOT, mcpResult.path) || mcpResult.path;
+    const action = DRY_RUN ? "would write" : "wrote MCP config";
+    console.log(`  · ${action}: ${displayPath}`);
   }
 
   if (!DRY_RUN) printAgentHint(agent);
@@ -1118,15 +1891,16 @@ function formatZedSnippet(apiKey) {
 
 function formatCodexTomlSnippet(apiKey) {
   const entry = buildMcpEntry(apiKey);
-  return [
+  const lines = [
     "[mcp_servers.frenchie]",
     `command = ${JSON.stringify(entry.command)}`,
     `args = ${tomlStringArray(entry.args)}`,
     "",
     "[mcp_servers.frenchie.env]",
-    `PATH = ${JSON.stringify(entry.env.PATH)}`,
-    `FRENCHIE_API_KEY = "${apiKey}"`
-  ].join("\n");
+    `PATH = ${JSON.stringify(entry.env.PATH)}`
+  ];
+  if (apiKey) lines.push(`FRENCHIE_API_KEY = "${apiKey}"`);
+  return lines.join("\n");
 }
 
 function indent(str, prefix) {
@@ -1140,6 +1914,220 @@ function tomlStringArray(values) {
   return "[" + values.map((v) => JSON.stringify(v)).join(", ") + "]";
 }
 
+// ─── Command: login ───────────────────────────────────────────────────────────
+
+async function cmdLogin() {
+  const targets = resolveLoginTargets();
+  if (targets.length === 0) return;
+
+  console.log("\nFrenchie login\n");
+
+  try {
+    const start = validateDeviceStartResponse(
+      await postDeviceJson("/auth/device/start", buildDeviceStartBody(targets))
+    );
+
+    console.log("Open this URL to authorize Frenchie:");
+    console.log(`  ${start.verificationUriComplete}`);
+    console.log(`User code: ${start.userCode}`);
+
+    if (!NON_INTERACTIVE && process.stdin.isTTY) {
+      openBrowserBestEffort(start.verificationUriComplete);
+    }
+
+    const approved = await pollDeviceApproval(start);
+    console.log(`✓ Login approved. API key ${redactApiKey(approved.apiKey)} will be written to MCP config.`);
+
+    for (const key of targets) {
+      const agent = AGENTS_TIER_A[key];
+      console.log(`  [${agent.name}]`);
+      const result = writeMcpConfig(agent, approved.apiKey, { global: GLOBAL_MODE });
+      if (!result.wrote) {
+        const prefix = result.printOnly ? "MCP snippet" : "skipped MCP config";
+        console.log(`  · ${prefix}: ${result.reason}`);
+        if (result.suggestPath) {
+          console.log(`    snippet:\n${indent(formatSnippet(agent, approved.apiKey), "    ")}`);
+        }
+      }
+      console.log();
+    }
+
+    console.log("Done. Restart your agent so it picks up the updated Frenchie MCP config.");
+  } catch (err) {
+    console.error(`! Login failed: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+
+function resolveLoginTargets() {
+  if (AGENT_FLAG) {
+    const agentKey = normalizeAgentKey(AGENT_FLAG);
+    if (AGENTS_TIER_A[agentKey]) return [agentKey];
+    console.error(`Unknown or unsupported login target: "${AGENT_FLAG}"`);
+    console.error("Login can write MCP config for Tier A agents: " + Object.keys(AGENTS_TIER_A).join(", "));
+    process.exit(1);
+  }
+
+  if (INSTALL_ALL) return Object.keys(AGENTS_TIER_A);
+
+  const detected = detectTierAAgents();
+  if (detected.length > 0) return detected;
+
+  console.error("No tested-agent markers detected. Rerun with `--agent <name>` to choose where to write MCP config.");
+  console.error("Available agents: " + Object.keys(AGENTS_TIER_A).join(", "));
+  process.exit(1);
+}
+
+function buildDeviceStartBody(targets) {
+  if (INSTALL_ALL) return { installTarget: "all" };
+  if (AGENT_FLAG) return { installTarget: AGENT_FLAG };
+  if (targets.length === 1) return { installTarget: targets[0] };
+  return { installTarget: targets.join(",") };
+}
+
+async function postDeviceJson(pathname, body) {
+  let response;
+  try {
+    response = await fetch(`${DEVICE_LOGIN_API_BASE_URL}${pathname}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+  } catch {
+    throw new Error(`could not reach ${DEVICE_LOGIN_API_BASE_URL}`);
+  }
+
+  let parsed;
+  try {
+    parsed = await response.json();
+  } catch {
+    throw new Error(`device login API returned non-JSON response (${response.status})`);
+  }
+
+  if (!response.ok) {
+    throw new Error(`device login API returned HTTP ${response.status}`);
+  }
+
+  return parsed;
+}
+
+function validateDeviceStartResponse(value) {
+  if (!value || typeof value !== "object") {
+    throw new Error("device start response was malformed");
+  }
+  const start = value;
+  if (
+    typeof start.deviceCode !== "string" ||
+    typeof start.userCode !== "string" ||
+    typeof start.verificationUri !== "string" ||
+    typeof start.verificationUriComplete !== "string" ||
+    !isNonNegativeNumber(start.interval) ||
+    !isPositiveNumber(start.expiresIn)
+  ) {
+    throw new Error("device start response was malformed");
+  }
+  return start;
+}
+
+function validateDeviceTokenResponse(value) {
+  if (!value || typeof value !== "object") {
+    throw new Error("device token response was malformed");
+  }
+  const token = value;
+  if (token.status === "pending" || token.status === "slow_down") {
+    if (token.interval !== undefined && !isNonNegativeNumber(token.interval)) {
+      throw new Error("device token response was malformed");
+    }
+    return token;
+  }
+  if (token.status === "expired") return token;
+  if (token.status === "approved") {
+    if (typeof token.apiKey !== "string" || !API_KEY_SHAPE.test(token.apiKey)) {
+      throw new Error("approved device token response was malformed");
+    }
+    return token;
+  }
+  throw new Error("device token response was malformed");
+}
+
+async function pollDeviceApproval(start) {
+  const deadline = Date.now() + start.expiresIn * 1000;
+  let interval = start.interval;
+
+  for (;;) {
+    if (Date.now() > deadline) {
+      throw new Error("device login timed out before approval");
+    }
+
+    const token = validateDeviceTokenResponse(
+      await postDeviceJson("/auth/device/token", { deviceCode: start.deviceCode })
+    );
+
+    if (token.status === "approved") return token;
+    if (token.status === "expired") {
+      throw new Error("device code expired before approval");
+    }
+
+    if (token.status === "slow_down") {
+      interval = token.interval ?? interval + 5;
+    } else {
+      interval = token.interval ?? interval;
+    }
+
+    await sleep(Math.max(0, interval) * 1000);
+  }
+}
+
+function openBrowserBestEffort(url) {
+  const trustedUrl = parseTrustedDeviceLoginUrl(url);
+  if (!trustedUrl) {
+    console.log("Could not open a browser automatically. Use the URL above to continue.");
+    return;
+  }
+
+  if (process.platform === "win32") {
+    console.log("Automatic browser opening is not available on Windows. Use the URL above to continue.");
+    return;
+  }
+
+  const command = process.platform === "darwin"
+    ? "open"
+    : "xdg-open";
+  try {
+    execFileSync(command, [trustedUrl.toString()], { stdio: "ignore" });
+    console.log("Opened your browser.");
+  } catch {
+    console.log("Could not open a browser automatically. Use the URL above to continue.");
+  }
+}
+
+function parseTrustedDeviceLoginUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.hostname !== "getfrenchie.dev") {
+      return null;
+    }
+    if (parsed.pathname !== "/cli/login") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function isPositiveNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function isNonNegativeNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 // ─── Command: setup ───────────────────────────────────────────────────────────
 
 function cmdSetup() {
@@ -1147,10 +2135,14 @@ function cmdSetup() {
 Frenchie MCP setup
 ==================
 
-Recommended (stdio — local agents):
+Recommended first install (stdio — local agents, auto-detects markers in cwd):
+  npx @lab94/frenchie install
+  npx @lab94/frenchie login
+
+Fallback if you already have a key:
   npx @lab94/frenchie install --api-key fr_...
 
-Per-agent:
+Per-agent (project-scoped — pass --global for $HOME paths):
   Claude Code      → ${tierALoc("claude")}
   Cursor           → ${tierALoc("cursor")}
   Codex            → ${tierALoc("codex")}
@@ -1161,13 +2153,16 @@ Per-agent:
   Zed              → ${tierALoc("zed")} (requires --global)
   Claude Desktop   → ${tierALoc("claude-desktop")} (requires --global)
 
-Global (user-level) installs:
+First-time global install (writes under $HOME):
   npx @lab94/frenchie install --agent <name> --global --api-key fr_...
+
+Upgrade every previously-installed global config to the current pinned version:
+  npx @lab94/frenchie install --global
 
 For hosted agents that can't run npm binaries (Lovable, Manus, Claude.ai, ChatGPT.com, Le Chat):
   connect to https://mcp.getfrenchie.dev over HTTP with the Authorization: Bearer fr_... header.
 
-Get your API key at: https://getfrenchie.dev/dashboard/api-keys
+Frenchie Method text workflows do not require an API key.
 `);
 }
 
@@ -1212,7 +2207,9 @@ function cmdUpdate() {
     if (agent.installSkill) agent.installSkill(false);
     console.log();
   }
-  console.log("Skill files refreshed. MCP config was NOT modified — rerun `install` to update it (your existing API key is reused automatically).");
+  console.log("Skill files refreshed. MCP config was NOT modified — your existing API key is reused automatically when you rerun:");
+  console.log("  npx @lab94/frenchie install            # update project-scoped MCP configs");
+  console.log("  npx @lab94/frenchie install --global   # update every $HOME MCP config that already has frenchie");
 }
 
 // ─── Command: mcp (run bundled stdio server) ──────────────────────────────────
@@ -1356,13 +2353,31 @@ function cmdHelp() {
 Usage:
   npx @lab94/frenchie <command> [options]
 
-Commands:
-  install                    Auto-detect tested agents and install skill + MCP config (project-only)
-  install --agent <name>     Install for a specific agent
-  install --all              Install for every Tier A agent
-  install --global           Allow writes to $HOME MCP configs (required for Antigravity, Claude Desktop)
-  install --api-key fr_...   Seed the MCP config with an API key. On re-runs the installer reuses the key from your existing MCP config, so this flag is only required on the first install.
+Install modes (project ↔ global are independent — flag picks scope, cwd doesn't):
+  install                    Project mode — auto-detect markers in cwd, write project paths
+                             (.mcp.json, .cursor/mcp.json, .codex/config.toml, etc.)
+  install --global           Upgrade-mode — scan every $HOME MCP config, rewrite the pinned
+                             package spec on entries that already have frenchie. Does NOT
+                             surprise-install. cwd is irrelevant.
+  install --agent <name>     Install for a specific agent (project paths by default)
+  install --agent <name> --global
+                             First-time global install for that agent (writes under $HOME)
+  install --all              Install/refresh every Tier A agent at the project scope
+  install --all --global     Install/refresh every Tier A agent at the global scope
+
+Other flags:
+  install --api-key fr_...   Seed the MCP config with an API key. On re-runs the installer
+                             reuses the key from your existing MCP config, so this flag is
+                             only required on the first install.
+  install --init-method      Create .frenchie/method.config.json and .frenchie/.gitignore
+  install --method-artifact-language auto|en|th
+                             Set Method artifact language when initializing config
+  install --no-init-method   Skip Frenchie Method config initialization
+  install --non-interactive  Never prompt; Method config is created only with --init-method
   install --dry-run          Preview what would be installed
+
+Other commands:
+  login                      Authorize Frenchie Kit tools and write FRENCHIE_API_KEY into MCP config
   list                       List bundled skills
   setup                      Show MCP setup instructions + target paths per agent
   update                     Re-copy skill files for every detected agent (doesn't touch MCP config)
@@ -1375,10 +2390,20 @@ Agents (Tier B — copy-paste only):
   ${Object.keys(TIER_B).join(", ")}
 
 Examples:
+  # First install in a project (auto-detects Claude Code / Cursor / Codex / VS Code / Gemini)
   npx @lab94/frenchie install --api-key fr_...
+  npx @lab94/frenchie login --agent codex
+  npx @lab94/frenchie install --init-method --non-interactive
   npx @lab94/frenchie install --agent codex --api-key fr_...
+
+  # First install for a desktop / user-level agent
   npx @lab94/frenchie install --agent antigravity --global --api-key fr_...
   npx @lab94/frenchie install --agent claude-desktop --global --api-key fr_...
+
+  # Upgrade every previously-installed global config to the current pinned version
+  npx @lab94/frenchie install --global
+
+  # Preview without writing
   npx @lab94/frenchie install --all --dry-run
 `);
 }
@@ -1392,6 +2417,9 @@ Examples:
       break;
     case "install":
       await cmdInstall();
+      break;
+    case "login":
+      await cmdLogin();
       break;
     case "setup":
       cmdSetup();

@@ -1,12 +1,53 @@
 # Frenchie Skill Instructions
 
-Frenchie is an MCP-first multimodal utility that makes agents more capable. Today: OCR (PDF/images → Markdown), transcription (audio/video → Markdown), image generation (text → PNG), and Office/CSV extraction to Markdown. Next release: Markdown-to-file generation.
+Frenchie has two installable surfaces:
+
+- **Frenchie Kit** — MCP-first file and multimodal capabilities. Today: OCR (PDF/images → Markdown), transcription (audio/video → Markdown), image generation (text → PNG), and Office/CSV extraction to Markdown. Next release: Markdown-to-file generation.
+- **Frenchie Method** — structured workflow/process for product teams using AI agents, from requirement to release.
+
+Users should install skills alongside MCP tools with `npx @lab94/frenchie install`, then connect Kit tools with `npx @lab94/frenchie login`. If they already have a key, `npx @lab94/frenchie install --api-key fr_...` is the fallback. Text-only Method workflows do not require an API key.
+
+`/frenchie` is Kit. `/frenchie-method` is Method. Do not route `/frenchie` to Method.
+
+## Frenchie Method workflow
+
+Use `/frenchie-method` when the user wants workflow orchestration, planning, implementation process, review, or release readiness. Method writes optional artifacts under `.frenchie/docs/feature/` and reads `.frenchie/method.config.json` when present.
+
+Tier 1 Method commands:
+
+```txt
+/frenchie-method
+/method-check
+/prepare-feature
+/documenting-code
+/requirement
+/qa-analysis      alias /test-case
+/design           conditional
+/security-review
+/sa-analysis      alias /implementation-plan
+/task-plan
+/implement
+/run-test
+/walkthrough
+/create-pr
+/pr-review        alias /review-pr
+/quality-score
+/fix-review
+/systematic-debug alias /debug /fix-bug
+/release-check
+/release
+/job-done
+```
+
+Orchestrated Method mode is strict by default. Direct Method commands warn when context/artifacts are missing, recommend the safer next step, and continue from chat/repo context if the user confirms. `/release` is never run automatically.
+
+## Frenchie Kit
 
 ## Primary path
 
-Use the Frenchie MCP server first. The recommended local install is `npx @lab94/frenchie install --api-key fr_...`, which configures the stdio MCP server for your agent. Hosted agents that can't run local binaries connect to the public HTTP endpoint at `https://mcp.getfrenchie.dev`.
+Use the Frenchie MCP server first. The recommended local setup is `npx @lab94/frenchie install`, then `npx @lab94/frenchie login`, which installs skills and configures the stdio MCP server for your agent. Hosted agents that can't run local binaries connect to the public HTTP endpoint at `https://mcp.getfrenchie.dev`.
 
-1. Confirm the user has a valid Frenchie API key.
+1. Confirm the user has run `npx @lab94/frenchie login` or otherwise configured a valid Frenchie API key.
 2. Confirm the MCP server is configured with `FRENCHIE_API_KEY` or an `Authorization: Bearer fr_...` header.
 3. Use MCP tools instead of calling provider APIs directly:
    - `upload_file` — get a presigned upload URL (HTTP mode only)
@@ -79,7 +120,7 @@ Size caps: Office files up to 50 MB; CSV/TSV up to 20 MB.
 - Tool: `generate_image`
 - Required input: `prompt` (plain-language description of the image)
 - Optional inputs:
-  - `style` — free-text style direction; merged into the provider prompt by Frenchie
+  - `style` — free-text style direction; added to the generation instructions by Frenchie
   - `size` — `"1024x1024" | "1536x1024" | "1024x1536" | "auto"`
   - `quality` — `"low" | "medium" | "high" | "auto"`
   - `format` — `"png" | "jpeg" | "webp"` (default `"png"`)
@@ -165,7 +206,7 @@ In stdio mode, results are automatically saved to `.frenchie/{jobId}/` — no ex
 
 ## Error handling
 
-- If the API key is missing, ask the user to configure `FRENCHIE_API_KEY`
+- If the API key is missing, ask the user to run `npx @lab94/frenchie login` first. Fallback: configure `FRENCHIE_API_KEY` or rerun `npx @lab94/frenchie install --api-key fr_...`
 - If the worker reports insufficient credits, tell the user to top up before retrying
 - If a job fails, surface the backend error message when available
 - If the result expired, explain that the job history remains but the stored Markdown payload is gone

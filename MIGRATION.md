@@ -2,7 +2,51 @@
 
 > Latest web version with cross-links to troubleshooting and agent guides: [getfrenchie.dev/docs/migrate](https://getfrenchie.dev/docs/migrate). This file ships inside the npm tarball and is kept in sync at publish time.
 
-> Upgrading from 0.1.x, 0.2.x, 0.3.0, 0.3.1, 0.3.2, 0.4.0, 0.4.1, 0.4.2, 0.4.3, or 0.4.4? Follow the matching section below, in order. Each section is self-contained — do the steps in order and you'll be back on the happy path.
+> Upgrading from 0.1.x, 0.2.x, 0.3.0, 0.3.1, 0.3.2, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, or 0.4.5? Follow the matching section below, in order. Each section is self-contained — do the steps in order and you'll be back on the happy path.
+
+## 0.4.5 → 0.5.0
+
+0.5.0 makes Frenchie Method public in the `@lab94/frenchie` skill package and includes the Antigravity / Claude Desktop "stale pinned version" fix. Agents now get Method commands such as `/frenchie-method`, `/requirement`, `/qa-analysis`, `/implement`, `/run-test`, `/pr-review`, and `/release-check` alongside the existing Kit file tools.
+
+**The bug:** running `npx @lab94/frenchie install` from a project never updated user-level (`$HOME`) MCP configs — Antigravity, Claude Desktop, the global variants of Windsurf and Zed. The pinned `@lab94/frenchie@<version>` inside `~/.gemini/antigravity/mcp_config.json` (and friends) stayed locked to whatever version the user originally installed. Re-running `install` looked successful but skipped those configs entirely, because auto-detect is project-marker-only by design.
+
+**The fix:** `install --global` (with no `--agent`, no `--all`) is now upgrade-mode. It scans every Tier A agent's $HOME MCP config, finds entries that already have a `frenchie` server, and rewrites them with the current pinned spec and your existing API key. Paths without a frenchie entry are left untouched — first-time global installs still go through `install --agent <name> --global`.
+
+Two contracts upgrade-mode honours that are easy to miss:
+
+- **Per-file API keys are preserved** unless you explicitly pass `--api-key fr_…`. A `FRENCHIE_API_KEY` exported in your shell does **not** trigger a rotation — that would silently overwrite per-file keys when a user has wired Antigravity with one account and Cursor with another. To rotate every config to a new key, run `install --global --api-key fr_NEW_KEY` explicitly.
+- **Nested entries under `~/.claude.json` `projects[<absPath>].mcpServers.frenchie` are rewritten in place.** Claude Code's `claude mcp add frenchie` from inside a project lands entries under the per-project layout, not at the top level. Upgrade-mode now refreshes those alongside any top-level entry, so re-running `install --global` actually upgrades the version Claude Code spawns inside that project.
+
+The decision matrix is now consistent — flag picks scope, cwd doesn't matter:
+
+| Command | What it does |
+|---------|-------------|
+| `install` | Project mode — auto-detect markers in cwd, write project paths only |
+| `install --global` | Upgrade-mode — rewrite every $HOME config that already has frenchie. cwd irrelevant |
+| `install --agent <name>` | Install/refresh that agent's project config |
+| `install --agent <name> --global` | First-time global install (or reinstall) for that agent |
+| `install --all` / `install --all --global` | Same as today — install/refresh every Tier A agent at the chosen scope |
+
+### Upgrade steps
+
+```bash
+# Project-scoped configs in this directory
+cd <your project>
+npx @lab94/frenchie@latest install
+
+# Every $HOME config that already has frenchie — run once from anywhere
+npx @lab94/frenchie@latest install --global
+```
+
+If you only have project-scoped configs, the second command will print "No existing Frenchie entries found in global MCP configs" and exit cleanly. That's expected — nothing to upgrade.
+
+Restart each affected agent so it re-reads the pinned `@lab94/frenchie@0.5.0` spec.
+
+### Behaviour change to be aware of
+
+In 0.4.5 and earlier, `install --global` (with project markers present in cwd) wrote to `mcp.global` paths even if no frenchie entry existed there. That undocumented edge case is gone — `install --global` now only updates pre-existing entries. If you were relying on it for first-time global install, switch to `install --agent <name> --global` (one agent) or `install --all --global` (every Tier A agent).
+
+---
 
 ## 0.4.4 → 0.4.5
 
@@ -108,7 +152,7 @@ Restart your agent after `install` finishes. If you hand-wrote or pinned your MC
 0.3.2 ships two unrelated improvements:
 
 1. **`install` reuses your existing API key.** Re-running `install` no longer requires `--api-key` — the installer reads `FRENCHIE_API_KEY` from your current MCP config and rewrites the file with the same key. Matters because Frenchie keys are shown only once at creation, so "paste it again" is a dead end if you lost the plaintext. You can still pass `--api-key fr_new_key` to rotate.
-2. **npm package metadata no longer leaks the private GitHub repo.** `repository` is dropped and `bugs` now points to `getfrenchie.dev/docs/troubleshooting`. No behavior change — just a cleaner `npmjs.com/package/@lab94/frenchie` page, and "Report issues" lands on the symptom-first fix guide instead of a 404.
+2. **npm package metadata points at the public skill mirror.** `repository` now points to `Lab94/frenchie-skill`, the public mirror synced from the private monorepo, and `bugs` points to `getfrenchie.dev/docs/troubleshooting`. No behavior change — just a cleaner `npmjs.com/package/@lab94/frenchie` page, a real source link for directory reviewers, and "Report issues" landing on the symptom-first fix guide instead of a 404.
 
 ### Upgrade steps
 
@@ -262,6 +306,11 @@ Expected. `/ocr` is a Claude Code-only slash command. In other agents:
 - **Antigravity:** `/frenchie <file>` (Antigravity invokes MCP servers by their server name, not skill names).
 - **VS Code Copilot:** `/frenchie <file>` once the server is registered.
 - **Cursor / Claude Desktop / Windsurf:** natural language.
+
+Frenchie Method uses Codex wrapper skills for command-style slash entrypoints.
+After reinstalling and restarting Codex, `/requirement` should appear as a skill
+slash command. If the skill list has not refreshed yet, use no-slash phrasing
+such as `Frenchie Method requirement ...`.
 
 ### "MCP server does not exist: frenchie" (Cursor)
 

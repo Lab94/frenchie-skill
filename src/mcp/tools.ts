@@ -97,12 +97,12 @@ const generateImageToolInputShape = {
     .max(IMAGE_GENERATION_STYLE_MAX_LENGTH)
     .optional()
     .describe(
-      "Optional style direction (e.g. 'flat vector, neon palette'). Merged into the provider prompt by Frenchie."
+      "Optional style direction (e.g. 'flat vector, neon palette'). Merged into the generation prompt by Frenchie."
     ),
   size: z
     .enum(IMAGE_GENERATION_SIZES)
     .optional()
-    .describe("Optional output size. Defaults to model auto."),
+    .describe("Optional output size. Defaults to automatic selection."),
   quality: z
     .enum(IMAGE_GENERATION_QUALITIES)
     .optional()
@@ -336,7 +336,7 @@ export function registerTools(server: McpServer, options: ToolOptions): void {
     {
       title: "Generate Image",
       description:
-        "Generate a single image from a text prompt through Frenchie (gpt-image-2). " +
+        "Generate a single image from a text prompt through Frenchie. " +
         "Required: prompt. Optional: style (free-text style direction), size, quality, format, background. " +
         "stdio mode auto-saves the image to .frenchie/<slug>/generated.<ext>; HTTP mode returns a presigned imageUrl that the agent should download for the user.",
       inputSchema: generateImageToolInputShape,
@@ -597,7 +597,7 @@ async function runImageGenerationTool(
   const initialResponse = await options.apiClient.createImageGenerationJob(apiKey, args);
 
   // Worker enqueues image generation into BullMQ so the HTTP request
-  // never blocks on the gpt-image-2 call. Smart-wait polls for up to
+  // never blocks on generation. Smart-wait polls for up to
   // smartWaitTimeoutMs so well-behaved agents see a `done` response
   // without having to call `get_job_result` explicitly.
   if (initialResponse.status === "done") {
@@ -1207,7 +1207,7 @@ function mimeTypeToExt(mimeType: string): string {
 }
 
 function sanitizeImageFilename(alt: string, index: number, ext: string): string {
-  // Use the alt text as filename (Mistral typically gives "img-0.jpeg" etc.)
+  // Use the alt text as filename when available.
   // Strip existing extension from alt if present, then re-add the correct one
   const base = alt
     .replace(/\.[^.]+$/, "") // remove existing extension

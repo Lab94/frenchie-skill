@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
+  FRENCHIE_KIT_COMMANDS,
+  FRENCHIE_METHOD_COMMAND_ALIASES,
+  FRENCHIE_METHOD_COMMANDS,
   MCP_REGISTRY_NAME,
   SKILL_ASSET_FILES,
   SKILL_COMMANDS,
@@ -33,17 +36,49 @@ function walkTsFiles(root: string): string[] {
 
 test("exports stable skill metadata and command list", () => {
   assert.equal(SKILL_PACKAGE_NAME, "@lab94/frenchie");
-  assert.deepEqual(SKILL_COMMANDS, [
+  assert.deepEqual(FRENCHIE_KIT_COMMANDS, [
     "/ocr <file>",
     "/transcribe <file>",
     "/extract <file>",
     "/generate-image <prompt>",
     "/frenchie-status"
   ]);
+  assert.deepEqual(SKILL_COMMANDS, FRENCHIE_KIT_COMMANDS);
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/frenchie-method"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/method-check"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/qa-analysis"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/test-case"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/run-test"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/refine-requirement"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/api-design"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/rollback-plan"));
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/changelog"));
+  assert.deepEqual(FRENCHIE_METHOD_COMMAND_ALIASES["/qa-analysis"], ["/test-case", "/frenchie-qa-analysis", "/frenchie-test-case"]);
+  assert.deepEqual(FRENCHIE_METHOD_COMMAND_ALIASES["/test-case"], ["/frenchie-test-case"]);
+  assert.deepEqual(FRENCHIE_METHOD_COMMAND_ALIASES["/frenchie-method"], []);
+  assert.equal(
+    Object.values(FRENCHIE_METHOD_COMMAND_ALIASES).some((aliases) => aliases.includes("/frenchie-frenchie-method")),
+    false,
+    "/frenchie-frenchie-method is redundant and should not be advertised or installed"
+  );
+  assert.equal(
+    Object.values(FRENCHIE_METHOD_COMMAND_ALIASES).some((aliases) => aliases.includes("/frenchie")),
+    false,
+    "/frenchie must remain the Kit entrypoint, not a Method alias"
+  );
+  for (const command of FRENCHIE_METHOD_COMMANDS) {
+    if (command === "/frenchie-method") continue;
+    const aliases = FRENCHIE_METHOD_COMMAND_ALIASES[command as keyof typeof FRENCHIE_METHOD_COMMAND_ALIASES] ?? [];
+    assert.ok(
+      aliases.includes(`/frenchie-${command.slice(1)}`),
+      `${command} must expose prefixed alias /frenchie-${command.slice(1)}`
+    );
+  }
   assert.equal(SKILL_ASSET_FILES.instructions, "instructions.md");
   assert.equal(SKILL_ASSET_FILES.commands, "commands.md");
   assert.equal(SKILL_ASSET_FILES.config, "config.md");
   assert.equal(SKILL_ASSET_FILES.readme, "README.md");
+  assert.equal(SKILL_ASSET_FILES.methodReadme, "method/README.md");
 });
 
 test("ships markdown assets and export entries for downstream consumers", () => {
@@ -54,9 +89,13 @@ test("ships markdown assets and export entries for downstream consumers", () => 
 
   for (const assetFile of Object.values(SKILL_ASSET_FILES)) {
     assert.equal(existsSync(join(packageDirectory, assetFile)), true, `${assetFile} should exist`);
-    assert.ok(packageJson.files?.includes(assetFile), `${assetFile} should be listed in package files`);
     assert.equal(packageJson.exports?.[`./${assetFile}`], `./${assetFile}`);
   }
+  for (const assetFile of ["instructions.md", "commands.md", "config.md", "README.md", "MIGRATION.md"]) {
+    assert.ok(packageJson.files?.includes(assetFile), `${assetFile} should be listed in package files`);
+  }
+  assert.ok(packageJson.files?.includes("method"), "Method assets should ship in the npm package");
+  assert.equal(packageJson.exports?.["./method/*"], "./method/*");
 
   // mcp-runtime subpath export points at the dist bundle so workspace consumers (apps/mcp) resolve it.
   const mcpRuntimeExport = packageJson.exports?.["./mcp-runtime"] as Record<string, string> | undefined;
@@ -199,7 +238,13 @@ test("README leads with the stdio install command and keeps the HTTP fallback se
 
   assert.match(readme, /https:\/\/getfrenchie\.dev\/brand\/frenchie-readme-wordmark\.svg/);
   assert.match(readme, /Frenchie — your agent's best friend\./);
+  assert.match(readme, /npx @lab94\/frenchie login/);
   assert.match(readme, /npx @lab94\/frenchie install --api-key/);
+  assert.match(readme, /npx @lab94\/frenchie install/);
+  assert.match(readme, /Frenchie Kit/i);
+  assert.match(readme, /Frenchie Method/i);
+  assert.match(readme, /\/frenchie-method/);
+  assert.doesNotMatch(readme, /\/frenchie\s+is an alias for Method/i);
   assert.match(readme, /--agent antigravity\s+--global --api-key/);
   assert.match(readme, /image generation/i);
   assert.match(readme, /generate_image/);
@@ -207,6 +252,18 @@ test("README leads with the stdio install command and keeps the HTTP fallback se
   assert.match(readme, /Hosted agents/);
   assert.match(readme, /https:\/\/mcp\.getfrenchie\.dev/);
   assert.match(readme, /support@getfrenchie\.dev/);
+});
+
+test("README documents canonical extraction credit pricing", () => {
+  const readme = readFileSync(join(packageDirectory, "README.md"), "utf8");
+
+  assert.match(readme, /DOCX\s+0\.5 credits? per page/i);
+  assert.match(readme, /XLSX\s+0\.5 credits? per sheet/i);
+  assert.match(readme, /CSV\/TSV\s+0\.5 credits? per file/i);
+  assert.match(readme, /PPTX\s+1 credit per slide/i);
+  assert.doesNotMatch(readme, /0\.25 credits? per page/i);
+  assert.doesNotMatch(readme, /0\.01 credits? per row/i);
+  assert.doesNotMatch(readme, /0\.5 credits? per slide/i);
 });
 
 test("package metadata and registry files advertise the current capability set", () => {
@@ -314,6 +371,269 @@ test("published skill docs stay transport-aware and document both stdio and HTTP
   assert.match(config, /\[\"-y\", \"@lab94\/frenchie@\d+\.\d+\.\d+\", \"mcp\"\]/);
 });
 
+test("package tooling surface does not expose image provider or model names", () => {
+  const toolsSource = readFileSync(join(packageDirectory, "src", "mcp", "tools.ts"), "utf8");
+  const publicDocs = [
+    readFileSync(join(packageDirectory, "commands.md"), "utf8"),
+    readFileSync(join(packageDirectory, "instructions.md"), "utf8")
+  ].join("\n");
+
+  assert.doesNotMatch(toolsSource, /gpt-image/i);
+  assert.doesNotMatch(toolsSource, /provider prompt/i);
+  assert.doesNotMatch(toolsSource, /model auto/i);
+  assert.doesNotMatch(toolsSource, /Mistral/i);
+  assert.doesNotMatch(publicDocs, /gpt-image|provider prompt|public model/i);
+});
+
+test("login browser opening avoids shell-based Windows URL launch", () => {
+  const installerSource = readFileSync(join(packageDirectory, "bin", "install.cjs"), "utf8");
+
+  assert.match(installerSource, /parseTrustedDeviceLoginUrl/);
+  assert.match(installerSource, /hostname !== "getfrenchie\.dev"/);
+  assert.doesNotMatch(installerSource, /\["\/c",\s*"start"/);
+});
+
+test("Method docs include PRD routing, output contracts, gates, and production-depth references", () => {
+  const commands = readFileSync(join(packageDirectory, "commands.md"), "utf8");
+  const methodSkill = readFileSync(join(packageDirectory, "skills", "frenchie-method", "SKILL.md"), "utf8");
+  const orchestrator = readFileSync(join(packageDirectory, "method", "commands", "frenchie-method.md"), "utf8");
+  const prepareFeature = readFileSync(join(packageDirectory, "method", "commands", "prepare-feature.md"), "utf8");
+  const releaseCheck = readFileSync(join(packageDirectory, "method", "commands", "release-check.md"), "utf8");
+  const prReview = readFileSync(join(packageDirectory, "method", "commands", "pr-review.md"), "utf8");
+  const systematicDebug = readFileSync(join(packageDirectory, "method", "commands", "systematic-debug.md"), "utf8");
+  const release = readFileSync(join(packageDirectory, "method", "commands", "release.md"), "utf8");
+  const testCaseTemplate = readFileSync(join(packageDirectory, "method", "templates", "03-test-case.md"), "utf8");
+  const implementationTemplate = readFileSync(join(packageDirectory, "method", "templates", "04-implementation-plan.md"), "utf8");
+  const testReportTemplate = readFileSync(join(packageDirectory, "method", "templates", "06-test-report.md"), "utf8");
+  const requirementsSkill = readFileSync(join(packageDirectory, "method", "skills", "pm-ba", "requirements.md"), "utf8");
+  const qaSkill = readFileSync(join(packageDirectory, "method", "skills", "qa", "test-design.md"), "utf8");
+  const tddReference = readFileSync(join(packageDirectory, "method", "references", "tdd-and-test-design.md"), "utf8");
+  const uxReference = readFileSync(join(packageDirectory, "method", "references", "ux-design-and-accessibility.md"), "utf8");
+  const architectureReference = readFileSync(join(packageDirectory, "method", "references", "architecture-analysis.md"), "utf8");
+  const reviewRubric = readFileSync(join(packageDirectory, "method", "references", "review-rubric.md"), "utf8");
+  const releaseReference = readFileSync(join(packageDirectory, "method", "references", "release-readiness.md"), "utf8");
+  const debuggingReference = readFileSync(join(packageDirectory, "method", "references", "systematic-debugging.md"), "utf8");
+  const debuggingSkill = readFileSync(join(packageDirectory, "method", "skills", "debugging", "root-cause.md"), "utf8");
+  const securityReference = readFileSync(join(packageDirectory, "method", "references", "security-review-frameworks.md"), "utf8");
+
+  for (const command of ["/refine-requirement", "/user-story", "/api-design", "/rollback-plan", "/changelog", "/incident-report"]) {
+    assert.match(commands, new RegExp(command.replace("/", "\\/")));
+  }
+  for (const maturity of ["production-depth", "template-backed", "alias/wrapper", "future deep specialization"]) {
+    assert.match(commands, new RegExp(maturity));
+  }
+  for (const command of ["/refine-requirement", "/frenchie-refine-requirement", "/api-design", "/frenchie-api-design", "/postmortem", "/frenchie-postmortem"]) {
+    assert.match(methodSkill, new RegExp(command.replace("/", "\\/")));
+  }
+
+  for (const heading of [
+    "Task Classification",
+    "Task Size",
+    "Selected Workflow",
+    "Current State",
+    "Missing Artifacts",
+    "Stale Artifacts",
+    "Security Risk",
+    "Quality Gates",
+    "Human Approval Needed?",
+    "Next Actions",
+    "Next Skill"
+  ]) {
+    assert.match(orchestrator, new RegExp(`## ${heading.replace("?", "\\?")}`));
+  }
+
+  assert.match(prepareFeature, /deterministic suffix/i);
+  assert.match(prepareFeature, /nested worktree/i);
+  assert.match(prepareFeature, /git worktree prune/i);
+  assert.match(prepareFeature, /nested repository/i);
+  assert.match(prepareFeature, /filesystem failure/i);
+  assert.match(prepareFeature, /branch defaults/i);
+
+  assert.match(release, /release-check/i);
+  assert.match(release, /taskType: spike/i);
+  assert.match(release, /merge may deploy/i);
+  assert.match(release, /09-release-checklist\.md/i);
+  assert.match(release, /does not remove worktrees/i);
+  for (const releaseCheckSection of [
+    "CI/CD Status",
+    "Tests",
+    "Migrations",
+    "Environment Variables",
+    "Feature Flags",
+    "Rollback",
+    "Deploy Note",
+    "Changelog",
+    "Monitoring / Logging",
+    "Risks",
+    "Approval"
+  ]) {
+    assert.match(releaseCheck, new RegExp(releaseCheckSection));
+  }
+  assert.match(releaseCheck, /09-release-checklist\.md/);
+  assert.match(releaseCheck, /Output Contract/);
+
+  for (const scoring of ["Correctness 35%", "Code Quality 25%", "Test Coverage 20%", "Security 10%", "Documentation 10%"]) {
+    assert.match(prReview, new RegExp(scoring));
+    assert.match(reviewRubric, new RegExp(scoring));
+  }
+  assert.match(reviewRubric, /Decision Thresholds/);
+  for (const threshold of ["90-100 Excellent", "80-89 Approved", "60-79 Request Changes", "<60 Rework"]) {
+    assert.match(prReview, new RegExp(threshold));
+    assert.match(reviewRubric, new RegExp(threshold));
+  }
+
+  for (const required of [
+    "frenchieMethodVersion: 1",
+    "feature:",
+    "stage:",
+    "updatedAt:",
+    "## Happy Paths",
+    "## Edge Cases",
+    "## Negative Cases",
+    "## Permission / Role Cases",
+    "## Validation Cases",
+    "## Automation Targets",
+    "## Expected Results"
+  ]) {
+    assert.match(testCaseTemplate, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  for (const required of [
+    "stage: sa-analysis",
+    "## Requirement Summary",
+    "## Current System Context",
+    "## Proposed Solution",
+    "## Impacted Modules",
+    "## API Changes",
+    "## Database Changes",
+    "## Data Flow",
+    "## Security",
+    "## Performance",
+    "## Risks",
+    "## Step-by-Step Plan"
+  ]) {
+    assert.match(implementationTemplate, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  for (const required of [
+    "## Pass / Fail",
+    "## Output Summary",
+    "## Failed Cases",
+    "## Manual Validation",
+    "## Remaining Risks"
+  ]) {
+    assert.match(testReportTemplate, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+
+  assert.match(requirementsSkill, /INVEST/i);
+  assert.match(requirementsSkill, /MoSCoW/i);
+  assert.match(requirementsSkill, /acceptance criteria/i);
+  assert.match(qaSkill, /boundary value/i);
+  assert.match(qaSkill, /decision table/i);
+  assert.match(qaSkill, /risk-based/i);
+  assert.match(tddReference, /test pyramid/i);
+  assert.match(tddReference, /Given\/When\/Then/i);
+  assert.match(tddReference, /mutation/i);
+  assert.match(uxReference, /WCAG/i);
+  assert.match(uxReference, /keyboard/i);
+  assert.match(uxReference, /screen reader/i);
+  assert.match(architectureReference, /C4/i);
+  assert.match(architectureReference, /ADR/i);
+  assert.match(architectureReference, /rollback/i);
+  assert.match(releaseReference, /feature flags/i);
+  assert.match(releaseReference, /migration/i);
+  assert.match(releaseReference, /monitoring/i);
+  for (const required of ["evidence", "hypotheses", "reproduction", "narrowing strategy", "root cause", "fix plan", "regression validation"]) {
+    assert.match(systematicDebug, new RegExp(required, "i"));
+    assert.match(debuggingReference, new RegExp(required, "i"));
+    assert.match(debuggingSkill, new RegExp(required, "i"));
+  }
+  assert.match(securityReference, /OWASP/i);
+  assert.match(securityReference, /STRIDE/i);
+  assert.match(securityReference, /threat model/i);
+});
+
+test("Method recommendation output preserves TDD command order after requirement", () => {
+  const requirement = readFileSync(
+    join(packageDirectory, "method", "commands", "requirement.md"),
+    "utf8"
+  );
+  const orchestrator = readFileSync(
+    join(packageDirectory, "method", "commands", "frenchie-method.md"),
+    "utf8"
+  );
+  const standardFeature = readFileSync(
+    join(packageDirectory, "method", "workflows", "standard-feature.md"),
+    "utf8"
+  );
+
+  assert.match(standardFeature, /`\/requirement`\s*→\s*`\/qa-analysis`[\s\S]*`\/sa-analysis`/);
+  assert.match(requirement, /Recommended Next Command/);
+  assert.match(requirement, /Later Recommended Commands/);
+  assert.match(requirement, /standard feature[\s\S]*\/requirement[\s\S]*\/qa-analysis[\s\S]*\/sa-analysis/i);
+  assert.match(orchestrator, /selected workflow.*source of truth|source of truth.*selected workflow/i);
+  assert.match(orchestrator, /Next Skill[\s\S]*single Method command/i);
+});
+
+test("Method pre-implement docs require decision reconciliation and boundary cleanup", () => {
+  const implement = readFileSync(
+    join(packageDirectory, "method", "commands", "implement.md"),
+    "utf8"
+  );
+  const methodCheck = readFileSync(
+    join(packageDirectory, "method", "commands", "method-check.md"),
+    "utf8"
+  );
+  const saAnalysis = readFileSync(
+    join(packageDirectory, "method", "commands", "sa-analysis.md"),
+    "utf8"
+  );
+  const implementationTemplate = readFileSync(
+    join(packageDirectory, "method", "templates", "04-implementation-plan.md"),
+    "utf8"
+  );
+
+  assert.match(implement, /Decision Reconciliation/i);
+  assert.match(implement, /critical nouns/i);
+  assert.match(implement, /repair state\.json/i);
+  assert.match(implement, /security-review\.md/i);
+  assert.match(methodCheck, /Decision Reconciliation/i);
+  assert.match(methodCheck, /semantic consistency/i);
+  assert.match(saAnalysis, /Chosen Implementation Boundaries/i);
+  assert.match(implementationTemplate, /## Chosen Implementation Boundaries/);
+  assert.match(implementationTemplate, /## Decision Reconciliation/);
+});
+
+test("Method orchestrator routes freeform implementation requests through artifacts first", () => {
+  const methodSkill = readFileSync(
+    join(packageDirectory, "skills", "frenchie-method", "SKILL.md"),
+    "utf8"
+  );
+  const orchestratorCommand = readFileSync(
+    join(packageDirectory, "method", "commands", "frenchie-method.md"),
+    "utf8"
+  );
+  const orchestratorSkill = readFileSync(
+    join(packageDirectory, "method", "skills", "core", "orchestrator.md"),
+    "utf8"
+  );
+  const gateCheck = readFileSync(
+    join(packageDirectory, "method", "skills", "core", "gate-check.md"),
+    "utf8"
+  );
+  const standardFeature = readFileSync(
+    join(packageDirectory, "method", "workflows", "standard-feature.md"),
+    "utf8"
+  );
+  const combined = `${methodSkill}\n${orchestratorCommand}\n${orchestratorSkill}\n${gateCheck}\n${standardFeature}`;
+
+  assert.match(combined, /freeform implementation request/i);
+  assert.match(combined, /do not edit production code/i);
+  assert.match(combined, /chat approval[\s\S]*does not[\s\S]*replace[\s\S]*artifacts/i);
+  assert.match(combined, /branch creation[\s\S]*\/prepare-feature/i);
+  assert.match(combined, /01-requirement\.md[\s\S]*02-acceptance-criteria\.md[\s\S]*03-test-case\.md[\s\S]*04-implementation-plan\.md/);
+  assert.match(combined, /05-design\.md[\s\S]*(user-facing|marketing|frontend|content)/i);
+  assert.match(combined, /documented skip/i);
+});
+
 test("setup command advertises stdio as recommended and keeps HTTP as fallback", () => {
   const result = spawnSync("node", [join(packageDirectory, "bin", "install.cjs"), "setup"], {
     cwd: packageDirectory,
@@ -321,8 +641,13 @@ test("setup command advertises stdio as recommended and keeps HTTP as fallback",
   });
 
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(result.stdout, /Recommended \(stdio/i);
+  assert.match(result.stdout, /Recommended first install/i);
   assert.match(result.stdout, /npx @lab94\/frenchie install --api-key fr_/);
+  // Upgrade-mode for previously-installed global configs is documented
+  // alongside the first-install commands so users discover it without
+  // having to read MIGRATION.md.
+  assert.match(result.stdout, /Upgrade every previously-installed global config/);
+  assert.match(result.stdout, /install --global\b/);
   assert.match(result.stdout, /Antigravity\s+→ ~\/\.gemini\/antigravity\/mcp_config\.json \(requires --global\)/);
   assert.match(result.stdout, /For hosted agents/);
   assert.match(result.stdout, /https:\/\/mcp\.getfrenchie\.dev/);
@@ -389,10 +714,318 @@ test("install auto-detects Codex when AGENTS.md is present and writes project-sc
   assert.match(toml, /\[mcp_servers\.frenchie\.env\]/);
   assert.match(toml, /PATH = "/);
   assert.match(toml, /FRENCHIE_API_KEY = "fr_TEST_KEY"/);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(tomlPath).mode & 0o777, 0o600, "secret-bearing project MCP config should be chmod 0600");
+  }
+  assert.match(
+    result.stdout + result.stderr,
+    /contains a Frenchie API key|Do not commit/i,
+    "installer should warn when writing a project-scoped config containing a secret"
+  );
 
   // Codex-native skill file should be copied into .agents/skills/frenchie/
   const skillPath = join(projectDirectory, ".agents", "skills", "frenchie", "SKILL.md");
   assert.ok(existsSync(skillPath), ".agents/skills/frenchie/SKILL.md should exist");
+  assert.ok(existsSync(join(projectDirectory, ".agents", "skills", "frenchie-method", "SKILL.md")), ".agents/skills/frenchie-method/SKILL.md should exist");
+  const requirementSkillPath = join(projectDirectory, ".agents", "skills", "requirement", "SKILL.md");
+  assert.ok(existsSync(requirementSkillPath), ".agents/skills/requirement/SKILL.md should exist");
+  const requirementSkill = readFileSync(requirementSkillPath, "utf8");
+  assert.match(requirementSkill, /name: requirement/);
+  assert.match(requirementSkill, /description: Frenchie Method command for \/requirement/);
+  assert.doesNotMatch(requirementSkill, /description: Frenchie Method command: requirement/);
+  assert.match(requirementSkill, /method\/commands\/requirement\.md/);
+  const testCaseAliasPath = join(projectDirectory, ".agents", "skills", "test-case", "SKILL.md");
+  assert.ok(existsSync(testCaseAliasPath), ".agents/skills/test-case/SKILL.md should exist");
+  assert.match(readFileSync(testCaseAliasPath, "utf8"), /method\/commands\/qa-analysis\.md/);
+});
+
+test("install --init-method creates text-only Method config without requiring an API key", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-method-installer-init-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-method-installer-home-"));
+  await writeFile(join(projectDirectory, "AGENTS.md"), "# My project\n");
+
+  const result = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--init-method",
+      "--non-interactive"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: fakeHome,
+        FRENCHIE_API_KEY: ""
+      }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /Method config/i);
+  assert.match(result.stderr, /No API key found/i);
+  assert.match(result.stderr, /npx @lab94\/frenchie login/i);
+  assert.ok(existsSync(join(projectDirectory, ".frenchie", "method.config.json")));
+  assert.ok(existsSync(join(projectDirectory, ".frenchie", ".gitignore")));
+  assert.equal(existsSync(join(projectDirectory, ".gitignore")), false, "installer must not edit root .gitignore");
+
+  const config = JSON.parse(readFileSync(join(projectDirectory, ".frenchie", "method.config.json"), "utf8"));
+  assert.deepEqual(config.skillTriggers.requirement, []);
+  assert.deepEqual(config.skillTriggers.implement, []);
+  assert.ok(Object.hasOwn(config.skillTriggers, "security-review"));
+  assert.ok(Object.hasOwn(config.skillTriggers, "create-pr"));
+  assert.ok(Object.hasOwn(config.skillTriggers, "redo"));
+});
+
+test("install --init-method supports explicit Method artifact language in non-interactive mode", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-method-installer-language-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-method-installer-language-home-"));
+  await writeFile(join(projectDirectory, "AGENTS.md"), "# My project\n");
+
+  const result = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--init-method",
+      "--non-interactive",
+      "--method-artifact-language",
+      "th"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: fakeHome,
+        FRENCHIE_API_KEY: ""
+      }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const config = JSON.parse(readFileSync(join(projectDirectory, ".frenchie", "method.config.json"), "utf8"));
+  assert.equal(config.language.artifacts, "th");
+  assert.doesNotMatch(result.stdout + result.stderr, /Preferred Method artifact language/i);
+});
+
+test("installer source asks for Method artifact language during interactive setup", () => {
+  const source = readFileSync(join(packageDirectory, "bin", "install.cjs"), "utf8");
+
+  assert.match(source, /Preferred Method artifact language/);
+  assert.match(source, /--method-artifact-language/);
+  assert.match(source, /auto\|en\|th/);
+});
+
+test("interactive API-key prompt matches no-key MCP config behavior", () => {
+  const source = readFileSync(join(packageDirectory, "bin", "install.cjs"), "utf8");
+
+  assert.doesNotMatch(source, /Leave blank to skip MCP config/i);
+  assert.match(source, /Leave blank to write MCP config without an API key/i);
+  assert.match(source, /npx @lab94\/frenchie login/);
+});
+
+test("install --no-init-method and --non-interactive do not create Method config", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-method-installer-skip-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-method-installer-skip-home-"));
+  await writeFile(join(projectDirectory, "AGENTS.md"), "# My project\n");
+
+  const noInit = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--no-init-method",
+      "--non-interactive",
+      "--api-key",
+      "fr_TEST_KEY"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: fakeHome
+      }
+    }
+  );
+
+  assert.equal(noInit.status, 0, noInit.stderr || noInit.stdout);
+  assert.equal(existsSync(join(projectDirectory, ".frenchie", "method.config.json")), false);
+
+  const nonInteractiveDefault = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--non-interactive",
+      "--api-key",
+      "fr_TEST_KEY"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: fakeHome
+      }
+    }
+  );
+
+  assert.equal(nonInteractiveDefault.status, 0, nonInteractiveDefault.stderr || nonInteractiveDefault.stdout);
+  assert.equal(existsSync(join(projectDirectory, ".frenchie", "method.config.json")), false);
+  assert.doesNotMatch(nonInteractiveDefault.stdout + nonInteractiveDefault.stderr, /Initialize Frenchie Method/i);
+});
+
+test("Claude native command install emits prefixed Method alias command files", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-method-claude-aliases-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-method-claude-aliases-home-"));
+  await mkdir(join(projectDirectory, ".claude"), { recursive: true });
+
+  const result = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--agent",
+      "claude",
+      "--api-key",
+      "fr_TEST_KEY",
+      "--non-interactive"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: fakeHome
+      }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  if (process.platform !== "win32") {
+    assert.equal(
+      statSync(join(projectDirectory, ".mcp.json")).mode & 0o777,
+      0o600,
+      "secret-bearing Claude project MCP config should be chmod 0600"
+    );
+  }
+  assert.match(result.stdout + result.stderr, /contains a Frenchie API key|Do not commit/i);
+  for (const file of [
+    "frenchie-qa-analysis.md",
+    "frenchie-test-case.md",
+    "frenchie-implementation-plan.md",
+    "frenchie-review-pr.md",
+    "frenchie-debug.md",
+    "frenchie-fix-bug.md",
+    "refine-requirement.md",
+    "frenchie-refine-requirement.md",
+    "user-story.md",
+    "frenchie-user-story.md",
+    "api-design.md",
+    "frenchie-api-design.md",
+    "rollback-plan.md",
+    "frenchie-rollback-plan.md",
+    "changelog.md",
+    "frenchie-changelog.md",
+    "incident-report.md",
+    "frenchie-incident-report.md",
+    "postmortem.md",
+    "frenchie-postmortem.md"
+  ]) {
+    assert.ok(existsSync(join(projectDirectory, ".claude", "commands", file)), `${file} should be installed`);
+  }
+  assert.match(
+    readFileSync(join(projectDirectory, ".claude", "commands", "api-design.md"), "utf8"),
+    /Routes to Frenchie Method/
+  );
+  assert.equal(existsSync(join(projectDirectory, ".claude", "commands", "frenchie.md")), false);
+});
+
+test("install --agent claude-code is accepted as a Claude Code alias", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-claude-code-alias-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-claude-code-alias-home-"));
+  await mkdir(join(projectDirectory, ".claude"), { recursive: true });
+
+  const result = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--agent",
+      "claude-code",
+      "--api-key",
+      "fr_TEST_KEY",
+      "--non-interactive"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: fakeHome
+      }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /\[Claude Code\]/);
+  assert.ok(existsSync(join(projectDirectory, ".claude", "commands", "ocr.md")));
+  assert.ok(existsSync(join(projectDirectory, ".claude", "commands", "frenchie-method.md")));
+});
+
+test("Codex install copies Method source depth into the installed Method skill", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-method-codex-depth-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-method-codex-depth-home-"));
+  await writeFile(join(projectDirectory, "AGENTS.md"), "# project\n");
+
+  const result = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--agent",
+      "codex",
+      "--non-interactive"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.ok(existsSync(join(projectDirectory, ".agents", "skills", "frenchie", "SKILL.md")), "Kit skill should still install");
+  assert.ok(existsSync(join(projectDirectory, ".agents", "skills", "frenchie-method", "SKILL.md")), "Method skill should install");
+  assert.ok(existsSync(join(projectDirectory, ".agents", "skills", "frenchie-method", "method", "README.md")), "Method README should be copied");
+  assert.ok(existsSync(join(projectDirectory, ".agents", "skills", "frenchie-method", "method", "references", "tdd-and-test-design.md")), "Method references should be copied");
+  assert.ok(existsSync(join(projectDirectory, ".agents", "skills", "frenchie-method", "method", "templates", "04-implementation-plan.md")), "Method templates should be copied");
+});
+
+test("generic install copies both Kit skill and Method source depth", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-method-generic-depth-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-method-generic-depth-home-"));
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--non-interactive"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.ok(existsSync(join(projectDirectory, ".agent", "skills", "frenchie", "SKILL.md")), "Kit skill should still install");
+  assert.ok(existsSync(join(projectDirectory, ".agent", "skills", "frenchie-method", "SKILL.md")), "Method skill should install");
+  assert.ok(existsSync(join(projectDirectory, ".agent", "skills", "frenchie-method", "method", "README.md")), "Method README should be copied");
+  assert.ok(existsSync(join(projectDirectory, ".agent", "skills", "frenchie-method", "method", "commands", "frenchie-method.md")), "Method commands should be copied");
+  assert.ok(existsSync(join(projectDirectory, ".agent", "skills", "frenchie-method", "method", "workflows", "standard-feature.md")), "Method workflows should be copied");
 });
 
 test("install does not auto-detect Antigravity — it is opt-in only via --agent antigravity --global", async () => {
@@ -890,9 +1523,81 @@ test("install ignores a malformed API key in the existing config", async () => {
 
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.doesNotMatch(result.stdout, /Reusing API key/);
-  // With no key sourced and no TTY in the child process, the installer
-  // prints the "no API key" warning and skips the MCP rewrite.
-  assert.match(result.stdout + result.stderr, /No API key provided/);
+  // With no valid key sourced and no TTY in the child process, the installer
+  // writes MCP config without FRENCHIE_API_KEY and points the user to login.
+  assert.match(result.stdout + result.stderr, /No API key found/);
+  assert.match(result.stdout + result.stderr, /npx @lab94\/frenchie login/);
+});
+
+test("install does not treat another flag as --api-key value", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-flag-value-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-flag-value-home-"));
+  await writeFile(join(projectDirectory, "AGENTS.md"), "# project\n");
+
+  const result = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--api-key",
+      "--non-interactive"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout + result.stderr, /No API key found/);
+  const tomlPath = join(projectDirectory, ".codex", "config.toml");
+  assert.ok(existsSync(tomlPath), "MCP config should still be written without an API key");
+  assert.doesNotMatch(readFileSync(tomlPath, "utf8"), /FRENCHIE_API_KEY/);
+});
+
+test("install validates CLI and env API keys before writing MCP config", async () => {
+  const envProject = await mkdtemp(join(tmpdir(), "frenchie-skill-invalid-env-"));
+  const cliProject = await mkdtemp(join(tmpdir(), "frenchie-skill-invalid-cli-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-invalid-key-home-"));
+  await writeFile(join(envProject, "AGENTS.md"), "# project\n");
+  await writeFile(join(cliProject, "AGENTS.md"), "# project\n");
+
+  const envResult = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--non-interactive"],
+    {
+      cwd: envProject,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "not-a-frenchie-key" }
+    }
+  );
+  assert.equal(envResult.status, 0, envResult.stderr || envResult.stdout);
+  assert.match(envResult.stdout + envResult.stderr, /Invalid FRENCHIE_API_KEY/i);
+  const envTomlPath = join(envProject, ".codex", "config.toml");
+  assert.ok(existsSync(envTomlPath), "MCP config should still be written without an invalid env key");
+  assert.doesNotMatch(readFileSync(envTomlPath, "utf8"), /FRENCHIE_API_KEY/);
+
+  const cliResult = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--api-key",
+      "not-a-frenchie-key",
+      "--non-interactive"
+    ],
+    {
+      cwd: cliProject,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+  assert.equal(cliResult.status, 0, cliResult.stderr || cliResult.stdout);
+  assert.match(cliResult.stdout + cliResult.stderr, /Invalid --api-key/i);
+  const cliTomlPath = join(cliProject, ".codex", "config.toml");
+  assert.ok(existsSync(cliTomlPath), "MCP config should still be written without an invalid CLI key");
+  assert.doesNotMatch(readFileSync(cliTomlPath, "utf8"), /FRENCHIE_API_KEY/);
 });
 
 test("install pins the MCP package spec to the installer's own version so npx cannot spawn stale cached bundles", async () => {
@@ -1032,4 +1737,1013 @@ test("npm pack dry-run includes the bundled mcp binary and skill docs", async ()
   assert.ok(packedFiles.has("README.md"));
   assert.ok(packedFiles.has("MIGRATION.md"), "MIGRATION.md should ship so users can read it via `npm view @lab94/frenchie`");
   assert.ok(packedFiles.has("skills/frenchie/SKILL.md"));
+  assert.ok(packedFiles.has("skills/frenchie-method/SKILL.md"));
+  assert.ok(packedFiles.has("method/README.md"));
+  assert.ok(packedFiles.has("method/commands/frenchie-method.md"));
+});
+
+test("Batch A — 05-design.md template ships and references WCAG 2.2 AA criteria by number", () => {
+  const designTemplatePath = join(packageDirectory, "method", "templates", "05-design.md");
+  assert.equal(existsSync(designTemplatePath), true, "05-design.md template should ship in the package");
+
+  const designTemplate = readFileSync(designTemplatePath, "utf8");
+  assert.match(designTemplate, /^---\n[\s\S]*artifactType:\s*design\b[\s\S]*\n---/m, "design template needs frontmatter");
+  assert.match(designTemplate, /^# Design$/m, "design template needs H1");
+  assert.match(designTemplate, /## Primary Flow/);
+  assert.match(designTemplate, /## States/);
+  assert.match(designTemplate, /## Accessibility/);
+  assert.match(designTemplate, /## Responsive/);
+  assert.match(designTemplate, /## Copy/);
+  assert.match(designTemplate, /## Implementation Notes/);
+
+  const uxRef = readFileSync(
+    join(packageDirectory, "method", "references", "ux-design-and-accessibility.md"),
+    "utf8"
+  );
+  for (const criterion of ["1.4.3", "1.4.10", "1.4.11", "2.1.1", "2.4.3", "2.4.7", "2.4.11", "2.5.5", "2.5.8", "3.3.1", "3.3.7", "4.1.2"]) {
+    assert.match(uxRef, new RegExp(`\\b${criterion.replace(/\./g, "\\.")}\\b`), `WCAG ${criterion} should be cited by number`);
+  }
+  assert.match(uxRef, /WCAG 2\.2/);
+  assert.match(uxRef, /Nielsen|heuristic/i, "Nielsen heuristics should be referenced");
+  assert.match(uxRef, /mobile.first/i);
+
+  // v1.6.2 — design template should also cite the same WCAG criteria
+  for (const criterion of ["1.4.10", "2.4.11"]) {
+    assert.match(designTemplate, new RegExp(`\\b${criterion.replace(/\./g, "\\.")}\\b`), `design template should cite WCAG ${criterion}`);
+  }
+
+  // v1.6.2 — "(new in 2.2)" markers must be consistent: 2.4.11, 2.5.8, and 3.3.7 are all new in 2.2
+  for (const criterion of ["2.4.11", "2.5.8", "3.3.7"]) {
+    const re = new RegExp(`${criterion.replace(/\./g, "\\.")}[^\\n]*new in 2\\.2`, "i");
+    assert.match(uxRef, re, `WCAG ${criterion} should be marked "(new in 2.2)" in the reference`);
+  }
+});
+
+test("Batch A — security reference cites OWASP API Top 10 2023, crypto, SCA/SBOM", () => {
+  const secRef = readFileSync(
+    join(packageDirectory, "method", "references", "security-review-frameworks.md"),
+    "utf8"
+  );
+  for (const id of ["API1:2023", "API2:2023", "API3:2023", "API4:2023", "API5:2023", "API6:2023", "API7:2023", "API8:2023", "API9:2023", "API10:2023"]) {
+    assert.match(secRef, new RegExp(id), `${id} should be cited`);
+  }
+  assert.match(secRef, /BOLA/);
+  assert.match(secRef, /BFLA/);
+  assert.match(secRef, /never roll your own/i, "crypto guidance should warn against custom crypto");
+  assert.match(secRef, /TLS/);
+  assert.match(secRef, /key rotation/i);
+  assert.match(secRef, /\bSCA\b/, "SCA acronym should appear");
+  assert.match(secRef, /\bSBOM\b/, "SBOM acronym should appear");
+  assert.match(secRef, /secrets? scanning/i);
+});
+
+test("Batch A — architecture reference names SOLID, Clean Architecture, and Michael Nygard ADR format", () => {
+  const archRef = readFileSync(
+    join(packageDirectory, "method", "references", "architecture-analysis.md"),
+    "utf8"
+  );
+  assert.match(archRef, /\bSOLID\b/);
+  assert.match(archRef, /Single Responsibility/);
+  assert.match(archRef, /Open\/Closed/);
+  assert.match(archRef, /Liskov/);
+  assert.match(archRef, /Interface Segregation/);
+  assert.match(archRef, /Dependency Inversion/);
+  assert.match(archRef, /Clean Architecture/);
+  assert.match(archRef, /Hexagonal|Ports and Adapters/);
+  assert.match(archRef, /Michael Nygard/);
+  for (const section of ["Status", "Context", "Decision", "Consequences", "Alternatives"]) {
+    assert.match(archRef, new RegExp(`\\*\\*${section}\\*\\*`), `ADR section ${section} should be in bold`);
+  }
+});
+
+test("Batch A — 02-acceptance-criteria template uses Gherkin and AC-NNN traceability IDs", () => {
+  const acTemplate = readFileSync(
+    join(packageDirectory, "method", "templates", "02-acceptance-criteria.md"),
+    "utf8"
+  );
+  assert.match(acTemplate, /\bAC-001\b/);
+  assert.match(acTemplate, /Given/);
+  assert.match(acTemplate, /When/);
+  assert.match(acTemplate, /Then/);
+  assert.match(acTemplate, /\*\*Gherkin\*\*|## Gherkin|Given-When-Then|gherkin/);
+  assert.match(acTemplate, /traceability/i);
+});
+
+test("Batch A — /create-pr command prescribes a PR description template", () => {
+  const createPr = readFileSync(
+    join(packageDirectory, "method", "commands", "create-pr.md"),
+    "utf8"
+  );
+  for (const section of ["Problem", "Solution", "Testing", "Rollback", "Flags"]) {
+    assert.match(createPr, new RegExp(`## ${section}`), `PR template should include ${section} section`);
+  }
+  assert.match(createPr, /artifact links/i);
+  assert.match(createPr, /AC-NNN|AC-001/, "PR template should reference AC traceability");
+});
+
+test("Batch B — hotfix workflow defines SEV1-SEV4 triage with warning-only gates", () => {
+  const hotfix = readFileSync(
+    join(packageDirectory, "method", "workflows", "hotfix.md"),
+    "utf8"
+  );
+  for (const sev of ["SEV1", "SEV2", "SEV3", "SEV4"]) {
+    assert.match(hotfix, new RegExp(`\\b${sev}\\b`), `${sev} severity tier should be named`);
+  }
+  assert.match(hotfix, /data.loss/i);
+  assert.match(hotfix, /\bsecurity\b/i);
+  assert.match(hotfix, /\bdegraded\b/i);
+  assert.match(hotfix, /\bcosmetic\b/i);
+  assert.match(hotfix, /postmortem/i);
+  assert.match(hotfix, /warning.only|warn.*never block|never refuses/i, "hotfix gates should be warning-only");
+  assert.match(hotfix, /\/security-review/);
+  assert.match(hotfix, /\/release-check/);
+  assert.match(hotfix, /\/job-done/);
+  assert.match(hotfix, /## Triage|## Severity|severity tier/i);
+});
+
+test("Batch B — spike workflow defines a timebox and promote/discard contract", () => {
+  const spike = readFileSync(
+    join(packageDirectory, "method", "workflows", "spike.md"),
+    "utf8"
+  );
+  assert.match(spike, /timebox/i);
+  assert.match(spike, /\b2 working days\b|\b16 (focused )?hours\b/i, "default timebox should be specified");
+  assert.match(spike, /## Promote|## Promotion|promote.to.feature/i);
+  assert.match(spike, /## Discard|## Disposal/i);
+  assert.match(spike, /reuse.*folder|same folder|folder.*reused/i, "promote contract should specify folder reuse");
+  assert.match(spike, /spikeDecision/);
+  assert.match(spike, /taskType.*spike.*new-feature|new-feature.*from.*spike|spike.*to.*new-feature/i, "promote should flip taskType");
+  assert.match(spike, /03-test-case|04-implementation-plan/, "fresh-start artifacts should be named");
+  assert.match(spike, /Background/i, "spike findings should survive promote as Background");
+  assert.match(spike, /branch rename|git branch -m/i);
+});
+
+test("Batch B — workflow-router points to revised hotfix and spike workflows", () => {
+  const router = readFileSync(
+    join(packageDirectory, "method", "skills", "core", "workflow-router.md"),
+    "utf8"
+  );
+  assert.doesNotMatch(router, /unchanged in this phase/i);
+  assert.match(router, /workflows\/hotfix\.md/);
+  assert.match(router, /workflows\/spike\.md/);
+  assert.match(router, /SEV1|severity tier/i, "router should mention severity tier as the hotfix entry signal");
+  assert.match(router, /timebox/i, "router should mention spike timebox as the spike entry signal");
+});
+
+test("Batch B — /job-done references the spike promote/discard contract", () => {
+  const jobDone = readFileSync(
+    join(packageDirectory, "method", "commands", "job-done.md"),
+    "utf8"
+  );
+  assert.match(jobDone, /workflows\/spike\.md/);
+  assert.match(jobDone, /promote|discard/i);
+});
+
+test("Batch B — /frenchie-method orchestrator surfaces severity tier and timebox", () => {
+  const orch = readFileSync(
+    join(packageDirectory, "method", "commands", "frenchie-method.md"),
+    "utf8"
+  );
+  assert.match(orch, /SEV1|severity tier/i);
+  assert.match(orch, /timebox/i);
+});
+
+test("v1.6.2 — hotfix wording fixed and user-impacting SEV3 is operationally defined", () => {
+  const hotfix = readFileSync(
+    join(packageDirectory, "method", "workflows", "hotfix.md"),
+    "utf8"
+  );
+  // The earlier "writes it as the first line of 01-requirement.md" misled — line 1 is frontmatter.
+  assert.doesNotMatch(hotfix, /first line of `?01-requirement/i, "wording should not say 'first line' of 01-requirement.md");
+  assert.match(hotfix, /first body line|under the H1/i, "hotfix should say 'first body line under the H1'");
+
+  // user-impacting SEV3 must be operationalized so two agents draw the same line.
+  assert.match(hotfix, /user.impacting/i);
+  assert.match(hotfix, /customer report/i, "user-impacting criterion (a): customer report");
+  assert.match(hotfix, /public.facing|public page/i, "user-impacting criterion (b): public-facing page degraded");
+  assert.match(hotfix, /paid feature|paying users/i, "user-impacting criterion (c): paid feature broke");
+});
+
+test("v1.6.2 — spike workflow uses placeholder dates and marks the frozen Background section", () => {
+  const spike = readFileSync(
+    join(packageDirectory, "method", "workflows", "spike.md"),
+    "utf8"
+  );
+  // Hardcoded literal example date should be replaced with a placeholder.
+  assert.doesNotMatch(spike, /\b2026-05-06 EOD\b/, "literal example date should be a placeholder");
+  assert.match(spike, /<YYYY-MM-DD>/, "spike example should use <YYYY-MM-DD> placeholder");
+
+  // Promote contract should rename the heading with a frozen-at marker.
+  assert.match(spike, /Background[^\n]*frozen at promote/i, "Background heading should include a 'frozen at promote' marker");
+});
+
+test("v1.6.2 — /create-pr describes the mixed-PR tiebreaker", () => {
+  const createPr = readFileSync(
+    join(packageDirectory, "method", "commands", "create-pr.md"),
+    "utf8"
+  );
+  assert.match(createPr, /touches code outside|touches both|outside `?\.frenchie/i, "PR template should address mixed PRs");
+  assert.match(createPr, /full template/i, "mixed PR rule should require the full template");
+});
+
+test("Batch C — state schema v2 adds lastModifiedAt and lastModifiedBy with v1 read compat", async () => {
+  const { validateMethodState } = await import("../src/method-runtime.ts");
+
+  const v2 = {
+    schemaVersion: 2,
+    feature: "test-feature",
+    taskType: "new-feature",
+    taskSize: "medium",
+    currentStage: "requirement",
+    artifactRoot: ".frenchie/docs/feature/test-feature",
+    artifacts: {},
+    decisions: [],
+    lastModifiedAt: "2026-05-04T12:00:00.000Z",
+    lastModifiedBy: "claude-code"
+  };
+  const v2Result = validateMethodState(v2);
+  assert.equal(v2Result.ok, true, `v2 state should validate; errors: ${v2Result.errors.join(", ")}`);
+  assert.equal(v2Result.state.schemaVersion, 2);
+  assert.equal(v2Result.state.lastModifiedAt, "2026-05-04T12:00:00.000Z");
+  assert.equal(v2Result.state.lastModifiedBy, "claude-code");
+
+  const v1 = {
+    schemaVersion: 1,
+    feature: "legacy-feature",
+    taskType: "new-feature",
+    taskSize: "small",
+    currentStage: "requirement",
+    artifactRoot: ".frenchie/docs/feature/legacy-feature",
+    artifacts: {},
+    decisions: []
+  };
+  const v1Result = validateMethodState(v1);
+  assert.equal(v1Result.ok, true, "v1 state should still read");
+  assert.equal(v1Result.state.schemaVersion, 1, "v1 state preserves its schemaVersion until next write");
+  assert.equal(typeof v1Result.state.lastModifiedAt, "string", "lastModifiedAt should default for legacy state");
+  assert.equal(v1Result.state.lastModifiedBy, "unknown", "lastModifiedBy should default to 'unknown' for legacy state");
+});
+
+test("Batch C — /redo command file ships and documents stage routing", () => {
+  const redoPath = join(packageDirectory, "method", "commands", "redo.md");
+  assert.equal(existsSync(redoPath), true, "/redo command file should ship");
+  const redo = readFileSync(redoPath, "utf8");
+  assert.match(redo, /^# \/redo\b/m);
+  for (const stage of ["requirement", "qa-analysis", "design", "sa-analysis", "run-test", "walkthrough", "pr-review", "release-check"]) {
+    assert.match(redo, new RegExp(`\\b${stage}\\b`), `/redo should document the ${stage} stage`);
+  }
+  assert.match(redo, /downstream|cascade/i, "/redo should describe downstream cascade");
+  assert.match(redo, /decisions\[\]|state\.json\.decisions/i, "/redo should record into state.json.decisions[]");
+  assert.match(redo, /warn|never block|user can/i, "/redo must follow warning-only philosophy");
+});
+
+test("Batch C — /redo registered in FRENCHIE_METHOD_COMMANDS with /frenchie-redo alias", async () => {
+  const { FRENCHIE_METHOD_COMMANDS, FRENCHIE_METHOD_COMMAND_ALIASES } = await import("../src/index.ts");
+  assert.ok(FRENCHIE_METHOD_COMMANDS.includes("/redo"), "/redo should be registered");
+  assert.deepEqual(
+    (FRENCHIE_METHOD_COMMAND_ALIASES as Record<string, string[]>)["/redo"],
+    ["/frenchie-redo"],
+    "/redo should expose /frenchie-redo alias"
+  );
+});
+
+test("Batch C — state-check.md documents active-feature derivation rules", () => {
+  const stateCheck = readFileSync(
+    join(packageDirectory, "method", "skills", "core", "state-check.md"),
+    "utf8"
+  );
+  assert.match(stateCheck, /active feature/i);
+  assert.match(stateCheck, /worktreePath|worktree path/i);
+  assert.match(stateCheck, /branch/i);
+  assert.match(stateCheck, /multiple|parallel|simultaneously/i, "should acknowledge multi-worktree case");
+  assert.match(stateCheck, /schemaVersion|schema version/i);
+  assert.match(stateCheck, /lastModifiedAt/);
+  assert.match(stateCheck, /advisory|CAS|concurrency|race/i);
+});
+
+test("Batch C — /method-check output includes Active Feature section", () => {
+  const methodCheck = readFileSync(
+    join(packageDirectory, "method", "commands", "method-check.md"),
+    "utf8"
+  );
+  assert.match(methodCheck, /## Active Feature|Active Feature/);
+});
+
+test("Batch E — /job-done documents an explicit cleanup policy (no archive, no delete)", () => {
+  const jobDone = readFileSync(
+    join(packageDirectory, "method", "commands", "job-done.md"),
+    "utf8"
+  );
+  assert.match(jobDone, /## Cleanup Policy|Cleanup Policy/);
+  assert.match(jobDone, /no auto.archive|never.*archive|does not auto.archive|do not auto.archive/i);
+  assert.match(jobDone, /no auto.delete|never.*delete|does not auto.delete|do not auto.delete/i);
+  assert.match(jobDone, /explicit.*approval|user.*explicit|opt.in/i);
+});
+
+test("Batch F — MethodTaskType enum includes refactor, tech-debt, and dep-bump", async () => {
+  const { validateMethodState } = await import("../src/method-runtime.ts");
+  for (const taskType of ["refactor", "tech-debt", "dep-bump"]) {
+    const result = validateMethodState({
+      schemaVersion: 2,
+      feature: "f",
+      taskType,
+      taskSize: "small",
+      currentStage: "requirement",
+      artifactRoot: ".frenchie/docs/feature/f",
+      artifacts: {},
+      decisions: [],
+      lastModifiedAt: "2026-05-04T00:00:00.000Z",
+      lastModifiedBy: "test"
+    });
+    assert.equal(result.ok, true, `taskType=${taskType} should validate; errors: ${result.errors.join(", ")}`);
+    assert.equal(result.state.taskType, taskType);
+  }
+});
+
+test("Batch F — workflows/refactor.md ships and covers refactor / tech-debt / dep-bump", () => {
+  const refactorPath = join(packageDirectory, "method", "workflows", "refactor.md");
+  assert.equal(existsSync(refactorPath), true, "workflows/refactor.md should ship");
+  const refactor = readFileSync(refactorPath, "utf8");
+  for (const taskType of ["refactor", "tech-debt", "dep-bump"]) {
+    assert.match(refactor, new RegExp(`\\b${taskType}\\b`), `${taskType} should be mentioned`);
+  }
+  assert.match(refactor, /skip|optional/i, "refactor flow should mark some gates skippable");
+  assert.match(refactor, /\/run-test/, "refactor flow should keep /run-test");
+  assert.match(refactor, /\/security-review/, "refactor flow should mention /security-review (esp. dep-bump)");
+  assert.match(refactor, /CVE|advisor|vulnerab/i, "dep-bump should mention CVE / vulnerability concerns");
+});
+
+test("Batch F — prepare-feature, frenchie-method, workflow-router mention new task types", () => {
+  const prepare = readFileSync(
+    join(packageDirectory, "method", "commands", "prepare-feature.md"),
+    "utf8"
+  );
+  for (const taskType of ["refactor", "tech-debt", "dep-bump"]) {
+    assert.match(prepare, new RegExp(`\\b${taskType}\\b`), `prepare-feature should describe ${taskType}`);
+  }
+
+  const orch = readFileSync(
+    join(packageDirectory, "method", "commands", "frenchie-method.md"),
+    "utf8"
+  );
+  const classificationStep = orch
+    .split("\n")
+    .find((line) => line.includes("Identify task type")) ?? "";
+  for (const taskType of ["refactor", "tech-debt", "dep-bump"]) {
+    assert.match(classificationStep, new RegExp(`\\b${taskType}\\b`), `frenchie-method classification step should list ${taskType}`);
+  }
+
+  const router = readFileSync(
+    join(packageDirectory, "method", "skills", "core", "workflow-router.md"),
+    "utf8"
+  );
+  assert.match(router, /workflows\/refactor\.md/);
+});
+
+test("Batch D — install --help prints subcommand help via flag (CLI source documents it)", () => {
+  const installer = readFileSync(join(packageDirectory, "bin", "install.cjs"), "utf8");
+  // The installer must recognise --help as a flag and emit help output.
+  assert.match(installer, /--help/);
+  assert.match(installer, /printInstallHelp|installHelp|HELP_TEXT|HELP_FLAG/i,
+    "installer should have an explicit help-printing helper");
+});
+
+test("Batch D — install.cjs warns on unknown flags and logs MCP merges", () => {
+  const installer = readFileSync(join(packageDirectory, "bin", "install.cjs"), "utf8");
+  assert.match(installer, /KNOWN_FLAGS|knownFlags|UNKNOWN_FLAG|unknownFlags?/,
+    "installer should track known flags");
+  assert.match(installer, /unknown flag/i, "installer should warn on unknown flags");
+  // MCP merge logging: when wrote = true, log the path.
+  assert.match(installer, /mcp.*config.*written|wrote MCP|MCP.*\(updated\)|→ .*\.mcp\.json|MCP config: /i,
+    "installer should log when MCP config is written");
+});
+
+test("Batch D — --init-method prints a Method quick-start banner", () => {
+  const installer = readFileSync(join(packageDirectory, "bin", "install.cjs"), "utf8");
+  assert.match(installer, /quick.start|Quick Start|QUICK_START/i,
+    "installer should have a Method quick-start banner for --init-method");
+  // Banner should reference at least the entry-point commands so users see the flow.
+  assert.match(installer, /\/frenchie-method|\/requirement|\/method-check/);
+});
+
+test("v1.8.1 — state-check.md notes that advisory CAS does not apply to v1 reads", () => {
+  const stateCheck = readFileSync(
+    join(packageDirectory, "method", "skills", "core", "state-check.md"),
+    "utf8"
+  );
+  // CAS section must explicitly carve out v1 reads.
+  assert.match(stateCheck, /v1.*skip|v1 reads.*CAS|advisory CAS only applies to v2|v2 only|skip the drift check/i,
+    "state-check.md should say advisory CAS only applies to v2 states");
+  // Mention that the runtime synthesises lastModifiedAt for v1 — agents must not
+  // compare those synthesised values across reads.
+  assert.match(stateCheck, /synthe[ts]i[sz]ed?|defaulted|"now"/i,
+    "state-check.md should explain that v1 lastModifiedAt is synthesised");
+});
+
+test("v1.8.1 — /redo notes that design → qa-analysis cascade is manual", () => {
+  const redo = readFileSync(
+    join(packageDirectory, "method", "commands", "redo.md"),
+    "utf8"
+  );
+  // Manual cascade hint when design touches user-facing affordances.
+  assert.match(redo, /user.facing affordances|button labels|control visibility|flows?/i,
+    "/redo should hint at the design-affects-Gherkin case");
+  assert.match(redo, /\/redo qa-analysis/, "/redo should suggest /redo qa-analysis as manual follow-up");
+});
+
+test("v1.8.1 — installer suggests close-match flag on typos", () => {
+  const installer = readFileSync(join(packageDirectory, "bin", "install.cjs"), "utf8");
+  assert.match(installer, /levenshtein|Did you mean|distance/i,
+    "installer should compute close-match suggestions on unknown flags");
+});
+
+test("v1.8.1 — /job-done rationale notes that no auto-archive keeps /method-check deterministic", () => {
+  const jobDone = readFileSync(
+    join(packageDirectory, "method", "commands", "job-done.md"),
+    "utf8"
+  );
+  assert.match(jobDone, /determinist|method-check|find features/i,
+    "/job-done rationale should mention /method-check determinism");
+});
+
+test("v1.8.4 — Stage 4 (Verify) and close artifacts ship as templates: 07/08/09/10", () => {
+  const templates = ["07-walkthrough.md", "08-review-report.md", "09-release-checklist.md", "10-postmortem.md"];
+  for (const filename of templates) {
+    const path = join(packageDirectory, "method", "templates", filename);
+    assert.equal(existsSync(path), true, `${filename} template should ship`);
+    const body = readFileSync(path, "utf8");
+    assert.match(body, /^---\n[\s\S]*\n---/m, `${filename} should have frontmatter`);
+    assert.match(body, /^# /m, `${filename} should have an H1`);
+  }
+
+  // 07 walkthrough — user POV checks
+  const walkthrough = readFileSync(join(packageDirectory, "method", "templates", "07-walkthrough.md"), "utf8");
+  assert.match(walkthrough, /artifactType:\s*walkthrough/);
+  for (const section of ["AC Verification", "States", "Copy", "Data Behavior", "Errors"]) {
+    assert.match(walkthrough, new RegExp(`## ${section}`), `walkthrough template should include ${section} section`);
+  }
+
+  // 08 review report — diff-vs-artifacts
+  const review = readFileSync(join(packageDirectory, "method", "templates", "08-review-report.md"), "utf8");
+  assert.match(review, /artifactType:\s*review-report/);
+  for (const section of ["Scope", "Blocking Findings", "Quality Score", "Security", "Coverage", "Artifact Drift"]) {
+    assert.match(review, new RegExp(`## ${section}`), `review-report template should include ${section} section`);
+  }
+
+  // 09 release checklist — sections come from /release-check.md
+  const release = readFileSync(join(packageDirectory, "method", "templates", "09-release-checklist.md"), "utf8");
+  assert.match(release, /artifactType:\s*release-checklist/);
+  for (const section of ["CI/CD Status", "Tests", "Migrations", "Environment Variables", "Feature Flags", "Rollback", "Deploy Note", "Changelog", "Monitoring", "Risks", "Approval"]) {
+    const escaped = section.replace(/\//g, "\\/");
+    assert.match(release, new RegExp(`## ${escaped}`), `release-checklist template should include ${section} section`);
+  }
+
+  // 10 postmortem — sections come from /workflows/hotfix.md
+  const postmortem = readFileSync(join(packageDirectory, "method", "templates", "10-postmortem.md"), "utf8");
+  assert.match(postmortem, /artifactType:\s*postmortem/);
+  for (const section of ["Timeline", "Root Cause", "Contributing Factors", "Customer Impact", "Fix", "Validation", "Action Items"]) {
+    assert.match(postmortem, new RegExp(`## ${section}`), `postmortem template should include ${section} section`);
+  }
+});
+
+test("v1.8.4 — /walkthrough, /pr-review, /job-done specify artifact contracts", () => {
+  const walkthrough = readFileSync(join(packageDirectory, "method", "commands", "walkthrough.md"), "utf8");
+  assert.match(walkthrough, /## Artifact Contract/);
+  assert.match(walkthrough, /07-walkthrough\.md/);
+
+  const prReview = readFileSync(join(packageDirectory, "method", "commands", "pr-review.md"), "utf8");
+  assert.match(prReview, /## Artifact Contract/);
+  assert.match(prReview, /08-review-report\.md/);
+
+  const jobDone = readFileSync(join(packageDirectory, "method", "commands", "job-done.md"), "utf8");
+  assert.match(jobDone, /## Postmortem Contract|## Artifact Contract/);
+  assert.match(jobDone, /10-postmortem\.md/);
+});
+
+test("v1.8.4 — /release-check stays warning-only and does not contradict Method gates", () => {
+  const releaseCheck = readFileSync(
+    join(packageDirectory, "method", "commands", "release-check.md"),
+    "utf8"
+  );
+
+  assert.doesNotMatch(releaseCheck, /Block on stale artifacts/i);
+  assert.match(releaseCheck, /warning|warnings/i);
+  assert.match(releaseCheck, /user.*confirm|explicit.*approval|user decides/i);
+});
+
+test("install --global (no --agent) rewrites the pinned spec on existing $HOME frenchie entries", async () => {
+  // The 0.4.5 → 0.5.0 fix: running `install` from a project never updated
+  // user-level configs (Antigravity, Claude Desktop, Windsurf/Zed globals)
+  // because their `detect()` is hard-coded to false. Upgrade-mode `install
+  // --global` walks every Tier A `mcp.global` path and rewrites entries
+  // that already declare frenchie. This is the regression guard.
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-global-scan-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-global-scan-home-"));
+
+  // Seed three different global configs with stale (unpinned) frenchie
+  // entries representing what a 0.3.x or 0.4.x install left behind.
+  await mkdir(join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".gemini", "antigravity", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_ANTIGRAV_abcd1234", PATH: "/old/path" }
+        }
+      }
+    })
+  );
+  await mkdir(join(fakeHome, ".codeium", "windsurf"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".codeium", "windsurf", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie@0.3.0", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_WIND_abcd5678", PATH: "/old/path" }
+        }
+      }
+    })
+  );
+  await mkdir(join(fakeHome, ".codex"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".codex", "config.toml"),
+    [
+      "[mcp_servers.frenchie]",
+      'command = "npx"',
+      'args = ["-y", "@lab94/frenchie@0.4.0", "mcp"]',
+      "",
+      "[mcp_servers.frenchie.env]",
+      'FRENCHIE_API_KEY = "fr_CODEXG_efgh9999"',
+      'PATH = "/old/path"'
+    ].join("\n")
+  );
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /Scanning global MCP configs/);
+  assert.match(result.stdout, /\[Antigravity\]/);
+  assert.match(result.stdout, /\[Windsurf\]/);
+  assert.match(result.stdout, /\[Codex\]/);
+
+  const installerVersion = JSON.parse(
+    readFileSync(join(packageDirectory, "package.json"), "utf8")
+  ).version as string;
+
+  // Antigravity: pin rewritten, key preserved
+  const antigrav = JSON.parse(
+    readFileSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), "utf8")
+  );
+  assert.deepEqual(antigrav.mcpServers.frenchie.args, ["-y", `@lab94/frenchie@${installerVersion}`, "mcp"]);
+  assert.equal(antigrav.mcpServers.frenchie.env.FRENCHIE_API_KEY, "fr_ANTIGRAV_abcd1234");
+
+  // Windsurf: stale 0.3.0 pin replaced
+  const wind = JSON.parse(
+    readFileSync(join(fakeHome, ".codeium", "windsurf", "mcp_config.json"), "utf8")
+  );
+  assert.deepEqual(wind.mcpServers.frenchie.args, ["-y", `@lab94/frenchie@${installerVersion}`, "mcp"]);
+  assert.equal(wind.mcpServers.frenchie.env.FRENCHIE_API_KEY, "fr_WIND_abcd5678");
+
+  // Codex global TOML: same contract, different format
+  const codexToml = readFileSync(join(fakeHome, ".codex", "config.toml"), "utf8");
+  assert.match(
+    codexToml,
+    new RegExp(`args = \\["-y", "@lab94/frenchie@${installerVersion.replace(/\./g, "\\.")}", "mcp"\\]`)
+  );
+  assert.match(codexToml, /FRENCHIE_API_KEY = "fr_CODEXG_efgh9999"/);
+});
+
+test("install --global (no --agent) prints help and exits cleanly when no $HOME configs declare frenchie", async () => {
+  // First-time global install must NOT happen via upgrade-mode. If a user
+  // has never set up global Frenchie, `install --global` (no --agent)
+  // should report nothing-to-do and point at the explicit first-install
+  // commands rather than silently writing new configs under $HOME.
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-global-empty-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-global-empty-home-"));
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /No existing Frenchie entries found/);
+  assert.match(result.stdout, /install --agent <name> --global/);
+  assert.match(result.stdout, /install --all --global/);
+  // Crucially, no config files were created under $HOME.
+  assert.equal(existsSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json")), false);
+  assert.equal(existsSync(join(fakeHome, ".claude.json")), false);
+});
+
+test("install --global (no --agent) leaves $HOME configs without a frenchie entry untouched", async () => {
+  // Upgrade-mode must not surprise-install. A user with a populated
+  // ~/.cursor/mcp.json that has other servers but no frenchie entry should
+  // see no change to that file.
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-global-skip-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-global-skip-home-"));
+
+  await mkdir(join(fakeHome, ".cursor"), { recursive: true });
+  const otherOnlyConfig = JSON.stringify({
+    mcpServers: {
+      "some-other-server": {
+        command: "node",
+        args: ["server.js"]
+      }
+    }
+  });
+  await writeFile(join(fakeHome, ".cursor", "mcp.json"), otherOnlyConfig);
+
+  // Seed a real frenchie entry somewhere else so the run isn't a no-op
+  // (otherwise the API-key prompt path would short-circuit before we
+  // exercise the skip behaviour).
+  await mkdir(join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".gemini", "antigravity", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_REUSE_THIS_abcd1234" }
+        }
+      }
+    })
+  );
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  // Cursor config bytes unchanged.
+  const cursorAfter = readFileSync(join(fakeHome, ".cursor", "mcp.json"), "utf8");
+  assert.equal(cursorAfter, otherOnlyConfig, "Cursor global config without frenchie entry must not be modified");
+  // Antigravity config got rewritten with the current pin.
+  const antigrav = JSON.parse(
+    readFileSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), "utf8")
+  );
+  const installerVersion = JSON.parse(
+    readFileSync(join(packageDirectory, "package.json"), "utf8")
+  ).version as string;
+  assert.deepEqual(antigrav.mcpServers.frenchie.args, ["-y", `@lab94/frenchie@${installerVersion}`, "mcp"]);
+});
+
+test("install --global rewrites entries nested under ~/.claude.json projects[*].mcpServers in place", async () => {
+  // Claude Code's `claude mcp add frenchie` from inside a project lands
+  // entries under `projects[<absPath>].mcpServers.frenchie`, not at the
+  // top level. `findFrenchieServerEntry` walks both layouts, so upgrade-
+  // mode would correctly *detect* the nested entry — but the old
+  // implementation called `mergeJsonMcpServers`, which always wrote to
+  // the top level. Result: a fresh top-level entry on the new pin, and a
+  // stale 0.3.0 entry left under projects[<path>] that Claude Code in
+  // that project would still spawn. This test pins the new in-place
+  // rewrite path down.
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-projects-nested-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-projects-nested-home-"));
+  const projectPath = "/work/some-project";
+
+  await writeFile(
+    join(fakeHome, ".claude.json"),
+    JSON.stringify({
+      projects: {
+        [projectPath]: {
+          mcpServers: {
+            frenchie: {
+              command: "npx",
+              args: ["-y", "@lab94/frenchie@0.3.0", "mcp"],
+              env: { FRENCHIE_API_KEY: "fr_NESTED_abcd1234", PATH: "/old/path" }
+            }
+          }
+        }
+      }
+    })
+  );
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /\[Claude Code\]/);
+
+  const installerVersion = JSON.parse(
+    readFileSync(join(packageDirectory, "package.json"), "utf8")
+  ).version as string;
+
+  const after = JSON.parse(readFileSync(join(fakeHome, ".claude.json"), "utf8"));
+  // Nested entry must be rewritten with the current pin and original key.
+  const nestedFrenchie = after.projects[projectPath].mcpServers.frenchie;
+  assert.deepEqual(nestedFrenchie.args, ["-y", `@lab94/frenchie@${installerVersion}`, "mcp"]);
+  assert.equal(nestedFrenchie.env.FRENCHIE_API_KEY, "fr_NESTED_abcd1234");
+  // No surprise top-level entry was created — the old buggy path would
+  // create one at top level while leaving the nested 0.3.0 stale.
+  assert.equal(after.mcpServers, undefined, "no surprise top-level mcpServers should be created when only nested entry exists");
+});
+
+test("install --global with --api-key rotates every config to the new key", async () => {
+  // Rotation contract: when `--api-key` is passed explicitly, the
+  // upgrade-mode preserves nothing — every entry it touches gets the
+  // new key. Without this test, someone could change `explicitKey` to
+  // `?? perFileKey` (preserving instead of rotating) and CI wouldn't
+  // catch the regression. Rotation is the inverse of the "preserve
+  // per-file keys" promise, both have to be testable.
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-rotation-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-rotation-home-"));
+
+  await mkdir(join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".gemini", "antigravity", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_OLD_ANTIGRAV_abcd" }
+        }
+      }
+    })
+  );
+  await mkdir(join(fakeHome, ".cursor"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".cursor", "mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_OLD_CURSOR_efgh" }
+        }
+      }
+    })
+  );
+
+  const result = spawnSync(
+    "node",
+    [
+      join(packageDirectory, "bin", "install.cjs"),
+      "install",
+      "--global",
+      "--api-key",
+      "fr_ROTATED_NEW_zzzz1234"
+    ],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+
+  const antigrav = JSON.parse(
+    readFileSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), "utf8")
+  );
+  const cursor = JSON.parse(readFileSync(join(fakeHome, ".cursor", "mcp.json"), "utf8"));
+  assert.equal(antigrav.mcpServers.frenchie.env.FRENCHIE_API_KEY, "fr_ROTATED_NEW_zzzz1234");
+  assert.equal(cursor.mcpServers.frenchie.env.FRENCHIE_API_KEY, "fr_ROTATED_NEW_zzzz1234");
+});
+
+test("install --global ignores FRENCHIE_API_KEY env and preserves per-file keys", async () => {
+  // Regression guard for the env-override bug: if upgrade-mode falls back
+  // to `process.env.FRENCHIE_API_KEY` to seed writes, a user with
+  // `export FRENCHIE_API_KEY=fr_X` in their shell would see that single
+  // key written into every existing config. The fix is "only --api-key
+  // rotates"; this test pins it.
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-env-noop-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-env-noop-home-"));
+
+  await mkdir(join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".gemini", "antigravity", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_PRESERVE_THIS_aaaa1234" }
+        }
+      }
+    })
+  );
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "fr_SHELL_EXPORT_should_NOT_win" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const antigrav = JSON.parse(
+    readFileSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), "utf8")
+  );
+  assert.equal(
+    antigrav.mcpServers.frenchie.env.FRENCHIE_API_KEY,
+    "fr_PRESERVE_THIS_aaaa1234",
+    "shell-exported FRENCHIE_API_KEY must not silently overwrite per-file keys"
+  );
+});
+
+test("install --global skips entries that have no FRENCHIE_API_KEY to reuse", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-no-key-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-no-key-home-"));
+
+  await mkdir(join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+  // Frenchie entry exists but env block is empty — no key to reuse.
+  const beforeRaw = JSON.stringify({
+    mcpServers: {
+      frenchie: {
+        command: "npx",
+        args: ["-y", "@lab94/frenchie@0.3.0", "mcp"]
+      }
+    }
+  });
+  await writeFile(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), beforeRaw);
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /skipped: existing entry has no FRENCHIE_API_KEY to reuse/);
+  // Summary line counts the no-key entry as skipped, not updated.
+  assert.match(result.stdout, /Done\. 0 global config\(s\) updated/);
+
+  // File on disk is unchanged — the stale 0.3.0 pin stays, but at least we
+  // didn't blow it away with a buildMcpEntry that would lose the original
+  // command/args without authority to do so.
+  const after = readFileSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), "utf8");
+  assert.equal(after, beforeRaw);
+});
+
+test("install --global rewrites Zed context_servers entries (json-zed-context-servers format)", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-zed-global-scan-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-zed-global-scan-home-"));
+
+  await mkdir(join(fakeHome, ".config", "zed"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".config", "zed", "settings.json"),
+    JSON.stringify({
+      context_servers: {
+        frenchie: {
+          source: "custom",
+          command: "npx",
+          args: ["-y", "@lab94/frenchie@0.3.0", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_ZED_KEY_abcd1234" }
+        },
+        "other-server": { source: "custom", command: "other" }
+      }
+    })
+  );
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /\[Zed\]/);
+
+  const installerVersion = JSON.parse(
+    readFileSync(join(packageDirectory, "package.json"), "utf8")
+  ).version as string;
+
+  const after = JSON.parse(readFileSync(join(fakeHome, ".config", "zed", "settings.json"), "utf8"));
+  assert.equal(after.context_servers.frenchie.source, "custom");
+  assert.deepEqual(after.context_servers.frenchie.args, ["-y", `@lab94/frenchie@${installerVersion}`, "mcp"]);
+  assert.equal(after.context_servers.frenchie.env.FRENCHIE_API_KEY, "fr_ZED_KEY_abcd1234");
+  // Neighbour entry preserved.
+  assert.equal(after.context_servers["other-server"].command, "other");
+});
+
+test("install --global summary count matches the number of files actually rewritten", async () => {
+  // Pinned regression guard for issue #3 in PR review: when a candidate
+  // is skipped mid-loop (e.g. no FRENCHIE_API_KEY to reuse), the summary
+  // line must reflect the real write count, not the unfiltered candidate
+  // count. A wrong "1 updated" with 0 actual writes would tell the user
+  // the upgrade succeeded when the file on disk is still stale.
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-summary-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-summary-home-"));
+
+  // Antigravity entry has a key (will be updated). Windsurf entry has no key
+  // (will be skipped). Final count must be 1, not 2.
+  await mkdir(join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".gemini", "antigravity", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie", "mcp"],
+          env: { FRENCHIE_API_KEY: "fr_HAS_KEY_aaaa1234" }
+        }
+      }
+    })
+  );
+  await mkdir(join(fakeHome, ".codeium", "windsurf"), { recursive: true });
+  await writeFile(
+    join(fakeHome, ".codeium", "windsurf", "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        frenchie: {
+          command: "npx",
+          args: ["-y", "@lab94/frenchie", "mcp"]
+          // no env.FRENCHIE_API_KEY → must be skipped, not counted as updated
+        }
+      }
+    })
+  );
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /Done\. 1 global config\(s\) updated/);
+  // Both Antigravity (has key, updated) and Windsurf (no key, skipped) are
+  // candidates so neither shows up in `skipped` for "no frenchie entry".
+  // The skip count covers Windsurf only via the "no API key" branch.
+  assert.match(result.stdout, /skipped: existing entry has no FRENCHIE_API_KEY/);
+});
+
+test("install --global --dry-run scans without writing", async () => {
+  const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-global-dry-"));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-global-dry-home-"));
+
+  await mkdir(join(fakeHome, ".gemini", "antigravity"), { recursive: true });
+  const before = JSON.stringify({
+    mcpServers: {
+      frenchie: {
+        command: "npx",
+        args: ["-y", "@lab94/frenchie@0.3.0", "mcp"],
+        env: { FRENCHIE_API_KEY: "fr_DRY_abcd1234" }
+      }
+    }
+  });
+  await writeFile(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), before);
+
+  const result = spawnSync(
+    "node",
+    [join(packageDirectory, "bin", "install.cjs"), "install", "--global", "--dry-run"],
+    {
+      cwd: projectDirectory,
+      encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+    }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /\[plan\] update/);
+  // File on disk is unchanged.
+  const after = readFileSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), "utf8");
+  assert.equal(after, before);
 });

@@ -154,6 +154,67 @@ export const apiKeyCreateResponseSchema = apiKeyListItemSchema.extend({
   apiKey: z.string().min(1)
 });
 
+const deviceLoginMetadataSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((value) => !Array.from(value).some((char) => {
+    const codePoint = char.codePointAt(0) ?? 0;
+    return codePoint < 32 || codePoint === 127;
+  }), {
+    message: "Must not contain control characters"
+  });
+
+export const deviceLoginStartSchema = z.object({
+  clientName: deviceLoginMetadataSchema.optional(),
+  installTarget: deviceLoginMetadataSchema.optional()
+});
+
+export const deviceLoginStartResponseSchema = z.object({
+  deviceCode: z.string().min(40),
+  userCode: z.string().min(4).max(16),
+  verificationUri: z.string().url(),
+  verificationUriComplete: z.string().url(),
+  expiresIn: z.number().int().positive(),
+  interval: z.number().int().positive()
+});
+
+export const deviceLoginApproveSchema = z.object({
+  userCode: z.string().trim().min(4).max(24)
+});
+
+export const deviceLoginPreviewResponseSchema = z.object({
+  userCode: z.string().min(4).max(16),
+  clientName: deviceLoginMetadataSchema.optional(),
+  installTarget: deviceLoginMetadataSchema.optional(),
+  expiresAt: z.string().datetime(),
+  expiresIn: z.number().int().positive()
+});
+
+export const deviceLoginTokenSchema = z.object({
+  deviceCode: z.string().trim().min(40).max(256)
+});
+
+export const deviceLoginTokenResponseSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("pending"),
+    interval: z.number().int().positive()
+  }),
+  z.object({
+    status: z.literal("slow_down"),
+    interval: z.number().int().positive()
+  }),
+  z.object({
+    status: z.literal("approved"),
+    apiKey: z.string().min(1),
+    keyPrefix: z.string().min(1)
+  }),
+  z.object({
+    status: z.literal("expired")
+  })
+]);
+
 export const topUpSchema = z.object({
   amount: z.number().int().positive(),
   description: z.string().trim().min(1).max(240).optional()
@@ -550,6 +611,12 @@ export type AuthResponseSchema = z.infer<typeof authResponseSchema>;
 export type ApiKeyListItemSchema = z.infer<typeof apiKeyListItemSchema>;
 export type ApiKeyListResponseSchema = z.infer<typeof apiKeyListResponseSchema>;
 export type ApiKeyCreateResponseSchema = z.infer<typeof apiKeyCreateResponseSchema>;
+export type DeviceLoginStartSchema = z.infer<typeof deviceLoginStartSchema>;
+export type DeviceLoginStartResponseSchema = z.infer<typeof deviceLoginStartResponseSchema>;
+export type DeviceLoginApproveSchema = z.infer<typeof deviceLoginApproveSchema>;
+export type DeviceLoginPreviewResponseSchema = z.infer<typeof deviceLoginPreviewResponseSchema>;
+export type DeviceLoginTokenSchema = z.infer<typeof deviceLoginTokenSchema>;
+export type DeviceLoginTokenResponseSchema = z.infer<typeof deviceLoginTokenResponseSchema>;
 export type TopUpSchema = z.infer<typeof topUpSchema>;
 export type BillingModeSchema = z.infer<typeof billingModeSchema>;
 export type CreditPackIdSchema = z.infer<typeof creditPackIdSchema>;

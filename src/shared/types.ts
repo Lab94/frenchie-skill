@@ -105,6 +105,42 @@ export interface ApiKeyCreateResponse extends ApiKeyListItem {
   apiKey: string;
 }
 
+export interface DeviceLoginStartInput {
+  clientName?: string;
+  installTarget?: string;
+}
+
+export interface DeviceLoginStartResponse {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface DeviceLoginApproveInput {
+  userCode: string;
+}
+
+export interface DeviceLoginPreviewResponse {
+  userCode: string;
+  clientName?: string;
+  installTarget?: string;
+  expiresAt: string;
+  expiresIn: number;
+}
+
+export interface DeviceLoginTokenInput {
+  deviceCode: string;
+}
+
+export type DeviceLoginTokenResponse =
+  | { status: "pending"; interval: number }
+  | { status: "slow_down"; interval: number }
+  | { status: "approved"; apiKey: string; keyPrefix: string }
+  | { status: "expired" };
+
 export interface TopUpInput {
   amount: number;
   description?: string;

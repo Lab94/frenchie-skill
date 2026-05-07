@@ -1,8 +1,8 @@
 {
   "name": "@lab94/frenchie",
   "mcpName": "io.github.Lab94/frenchie-skill",
-  "version": "0.4.5",
-  "description": "Frenchie — your agent's best friend. MCP-first multimodal utility and stdio MCP server for agent workflows. OCR, transcription, file extraction, and text-to-image generation for agents.",
+  "version": "0.5.0",
+  "description": "Frenchie — your agent's best friend. MCP-first multimodal Kit, Method workflow toolkit, and stdio MCP server for agents: OCR, transcription, file extraction, image generation, and product development process.",
   "license": "MIT",
   "homepage": "https://www.getfrenchie.dev/",
   "repository": {
@@ -24,6 +24,7 @@
     "bin",
     "dist",
     "skills",
+    "method",
     "instructions.md",
     "commands.md",
     "config.md",
@@ -45,6 +46,8 @@
     "./instructions.md": "./instructions.md",
     "./commands.md": "./commands.md",
     "./config.md": "./config.md",
+    "./method/*": "./method/*",
+    "./method/README.md": "./method/README.md",
     "./README.md": "./README.md",
     "./MIGRATION.md": "./MIGRATION.md",
     "./package.json": "./package.json"
@@ -67,6 +70,9 @@
     "video",
     "markdown",
     "file-to-markdown",
+    "product-development",
+    "workflow",
+    "method",
     "skill",
     "ai-agent",
     "agent-tools"
