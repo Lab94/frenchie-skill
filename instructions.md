@@ -60,10 +60,12 @@ Use the Frenchie MCP server first. The recommended local setup is `npx @lab94/fr
 
 ## File access by transport
 
-- **stdio mode** (default after `npx @lab94/frenchie install`): the MCP server runs on the same machine as the agent. Use `file_path` with an absolute path. Results are auto-saved to `.frenchie/<name>/` next to the input file.
-- **HTTP mode** (hosted/web agents): the MCP server runs remotely, so local file paths do not exist on the server. NEVER send `file_path` over HTTP. Upload first, then use `uploaded_file_reference`.
+- **URL / Drive links**: when the user's input is an `https://` public URL, Google Drive file link, or Google Docs/Sheets/Slides link, call the processing tool with `source_url`. This works in both stdio and HTTP mode. Do not upload the URL first, and do not pass it as `file_path`.
+- **stdio mode** (default after `npx @lab94/frenchie install`): the MCP server runs on the same machine as the agent. Use `file_path` with an absolute path for local files. Results are auto-saved to `.frenchie/<name>/` next to the input file.
+- **HTTP mode** (hosted/web agents): the MCP server runs remotely, so local file paths do not exist on the server. NEVER send `file_path` over HTTP. For local files, upload first, then use `uploaded_file_reference`.
 
 Hard rule: if the MCP server is configured with `url` or `serverUrl`, NEVER send `file_path`. `file_path` is only valid for local stdio MCP.
+Hard rule: if the argument is an `https://` URL or Drive link, pass `source_url` regardless of transport mode.
 Hard rule: HTTP mode MUST persist the final Markdown to `.frenchie/{name}/result.md` before concluding the task. This rule is HTTP-only because stdio mode already writes `.frenchie/...` automatically.
 
 ### HTTP upload flow (use `upload_file` tool)
@@ -80,8 +82,9 @@ Hard rule: HTTP mode MUST persist the final Markdown to `.frenchie/{name}/result
 
 ## OCR workflow
 
-- **HTTP:** NEVER send `file_path`. Upload first, then call `ocr_to_markdown` with `uploaded_file_reference`
-- **stdio:** call `ocr_to_markdown` with `file_path`
+- **URL / Drive:** call `ocr_to_markdown` with `source_url`
+- **HTTP local file:** NEVER send `file_path`. Upload first, then call `ocr_to_markdown` with `uploaded_file_reference`
+- **stdio local file:** call `ocr_to_markdown` with `file_path`
 - optional `api_key` only when the environment is not already configured
 - If the tool returns `status: "done"` in HTTP mode, persist the final Markdown to `.frenchie/{name}/result.md` before concluding the task
 - If the tool returns `status: "done"` in **stdio** mode, the response is **metadata-only** (`savedTo`, `wordCount`, `imageCount`, `creditsUsed`) — no inline `markdown` field. The server already wrote `result.md` to the path in `savedTo`. Read that file with your own file-reading tool if the task needs the content. Do NOT call `ocr_to_markdown` again hoping to get the markdown inline — it will reprocess and burn credits.
@@ -91,8 +94,9 @@ Supported formats: PDF, PNG, JPG/JPEG, WebP
 
 ## Transcription workflow
 
-- **HTTP:** NEVER send `file_path`. Upload first, then call `transcribe_to_markdown` with `uploaded_file_reference`
-- **stdio:** call `transcribe_to_markdown` with `file_path`
+- **URL / Drive:** call `transcribe_to_markdown` with `source_url`
+- **HTTP local file:** NEVER send `file_path`. Upload first, then call `transcribe_to_markdown` with `uploaded_file_reference`
+- **stdio local file:** call `transcribe_to_markdown` with `file_path`
 - optional `api_key` only when the environment is not already configured
 - optional `language` (ISO 639-1 code, e.g. `th`, `en`, `ja`) for better accuracy
 - If the user mentions the language, or the file/context clearly implies it, pass `language`
@@ -105,8 +109,9 @@ Supported formats: MP3, M4A, WAV, MP4, MOV, WebM
 
 ## Extraction workflow
 
-- **HTTP:** NEVER send `file_path`. Upload first, then call `extract_to_markdown` with `uploaded_file_reference`
-- **stdio:** call `extract_to_markdown` with `file_path`
+- **URL / Drive:** call `extract_to_markdown` with `source_url`
+- **HTTP local file:** NEVER send `file_path`. Upload first, then call `extract_to_markdown` with `uploaded_file_reference`
+- **stdio local file:** call `extract_to_markdown` with `file_path`
 - optional `api_key` only when the environment is not already configured
 - If the tool returns `status: "done"` in HTTP mode, persist the final Markdown to `.frenchie/{name}/result.md` before concluding the task
 - If the tool returns `status: "done"` in **stdio** mode, the response is **metadata-only** (`savedTo`, `wordCount`, `imageCount`, `creditsUsed`) — no inline `markdown` field. The server already wrote `result.md` to the path in `savedTo`. Read that file with your own file-reading tool if the task needs the content. Do NOT call `extract_to_markdown` again hoping to get markdown inline — it will reprocess and burn credits.

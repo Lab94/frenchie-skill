@@ -63,6 +63,14 @@ const createJobToolInputShape = {
     .describe(
       "Object key returned by upload_file. Required for HTTP transport; ignored when file_path is provided in stdio."
     ),
+  source_url: z
+    .string()
+    .min(1)
+    .max(2048)
+    .optional()
+    .describe(
+      "Public https:// URL Frenchie should fetch on the user's behalf. Works in both stdio and HTTP transports. The worker validates the URL, blocks private-network targets (SSRF), follows up to 3 redirects, and caps the body size. Use this when the file lives on the open web instead of the user's machine or a Frenchie upload."
+    ),
   api_key: z
     .string()
     .min(1)
@@ -661,6 +669,14 @@ async function runOcrTool(rawArgs: unknown, options: ToolOptions): Promise<ToolR
     return { ...result, apiKey, filePath: args.file_path };
   }
 
+  if (isSourceUrlInput(args)) {
+    const response = await options.apiClient.createOcrJob(apiKey, {
+      sourceUrl: args.source_url
+    });
+    const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.source_url));
+    return { ...result, apiKey };
+  }
+
   const response = await options.apiClient.createOcrJob(apiKey, {
     objectKey: args.uploaded_file_reference
   });
@@ -692,6 +708,15 @@ async function runTranscriptionTool(
     return { ...result, apiKey, filePath: args.file_path };
   }
 
+  if (isSourceUrlInput(args)) {
+    const response = await options.apiClient.createTranscriptionJob(apiKey, {
+      sourceUrl: args.source_url,
+      options: transcriptionOptions
+    });
+    const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.source_url));
+    return { ...result, apiKey };
+  }
+
   const response = await options.apiClient.createTranscriptionJob(apiKey, {
     objectKey: args.uploaded_file_reference,
     options: transcriptionOptions
@@ -714,6 +739,14 @@ async function runExtractTool(rawArgs: unknown, options: ToolOptions): Promise<T
     });
     const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.file_path));
     return { ...result, apiKey, filePath: args.file_path };
+  }
+
+  if (isSourceUrlInput(args)) {
+    const response = await options.apiClient.createExtractionJob(apiKey, {
+      sourceUrl: args.source_url
+    });
+    const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.source_url));
+    return { ...result, apiKey };
   }
 
   const response = await options.apiClient.createExtractionJob(apiKey, {
@@ -1228,12 +1261,44 @@ function withToolErrors(callback: (args: unknown) => Promise<unknown>) {
         content: [
           {
             type: "text" as const,
-            text: error instanceof Error ? error.message : "Unexpected MCP error."
+            text: formatToolError(error)
           }
         ]
       };
     }
   };
+}
+
+function formatToolError(error: unknown): string {
+  if (error instanceof ApiError) {
+    const payload = asApiErrorPayload(error.payload);
+    const code = typeof payload?.code === "string" ? payload.code : undefined;
+    const fileId = typeof payload?.fileId === "string" ? payload.fileId : undefined;
+    const dashboardUrl =
+      typeof payload?.dashboardUrl === "string" ? payload.dashboardUrl : undefined;
+
+    const lines = [code ? `${code}: ${error.message}` : error.message];
+    if (fileId) lines.push(`Drive file ID: ${fileId}`);
+    if (dashboardUrl) lines.push(`Open the Drive Picker: ${dashboardUrl}`);
+    return lines.join("\n");
+  }
+
+  return error instanceof Error ? error.message : "Unexpected MCP error.";
+}
+
+function asApiErrorPayload(payload: unknown): {
+  code?: unknown;
+  dashboardUrl?: unknown;
+  fileId?: unknown;
+} | undefined {
+  if (payload && typeof payload === "object") {
+    return payload as {
+      code?: unknown;
+      dashboardUrl?: unknown;
+      fileId?: unknown;
+    };
+  }
+  return undefined;
 }
 
 function resolveApiKey(inputApiKey: string | undefined, defaultApiKey: string | undefined): string {
@@ -1249,6 +1314,12 @@ function isFilePathInput(
   input: OcrToMarkdownToolInput | TranscribeToMarkdownToolInput | ExtractToMarkdownToolInput
 ): input is Extract<OcrToMarkdownToolInput, { file_path: string }> {
   return "file_path" in input;
+}
+
+function isSourceUrlInput(
+  input: OcrToMarkdownToolInput | TranscribeToMarkdownToolInput | ExtractToMarkdownToolInput
+): input is Extract<OcrToMarkdownToolInput, { source_url: string }> {
+  return "source_url" in input;
 }
 
 function assertFilePathAllowed(

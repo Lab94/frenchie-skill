@@ -19,9 +19,9 @@ Use `npx @lab94/frenchie login` when you also want Kit MCP tools connected. If y
 
 Frenchie Kit is an MCP-first multimodal utility — today it ships OCR, transcription, extraction, and image generation commands below.
 
-## `/ocr <file>`
+## `/ocr <file-or-url>`
 
-Convert a local PDF or image file into Markdown through the Frenchie MCP server.
+Convert a PDF, image file, public HTTPS URL, or authorized Google Drive link into Markdown through the Frenchie MCP server.
 
 Preferred tool:
 
@@ -29,10 +29,12 @@ Preferred tool:
 
 Inputs (use one, not both):
 
+- `source_url` — public `https://` URL or Google Drive/Docs/Sheets/Slides link
 - `uploaded_file_reference` — object key from the HTTP upload flow
 - `file_path` — absolute path to the local file (stdio transport only)
 - optional `api_key`
 
+Hard rule: if the slash command argument is an `https://` URL or Drive link, pass it as `source_url` in both stdio and HTTP mode. Do not upload it first, and do not pass it as `file_path`.
 Hard rule: if the MCP server is configured with `url` or `serverUrl`, NEVER send `file_path`. Upload first and use `uploaded_file_reference`.
 Hard rule: in HTTP mode, MUST persist the final Markdown to `.frenchie/{name}/result.md` before concluding the task. This rule does not apply to stdio mode because the local MCP server already writes `.frenchie/...` automatically.
 
@@ -45,9 +47,9 @@ HTTP upload flow (use the `upload_file` MCP tool — never call the REST presign
 
 Supported formats: PDF, PNG, JPG/JPEG, WebP
 
-## `/transcribe <file>`
+## `/transcribe <file-or-url>`
 
-Convert a local audio or video file into a Markdown transcript through the Frenchie MCP server.
+Convert an audio/video file, public HTTPS URL, or authorized Google Drive link into a Markdown transcript through the Frenchie MCP server.
 
 Preferred tool:
 
@@ -55,11 +57,13 @@ Preferred tool:
 
 Inputs (use one, not both):
 
+- `source_url` — public `https://` URL or Google Drive/Docs/Sheets/Slides link
 - `uploaded_file_reference` — object key from the HTTP upload flow
 - `file_path` — absolute path to the local file (stdio transport only)
 - optional `api_key`
 - optional `language` — ISO 639-1 code (e.g. `th`, `en`, `ja`)
 
+Hard rule: if the slash command argument is an `https://` URL or Drive link, pass it as `source_url` in both stdio and HTTP mode. Do not upload it first, and do not pass it as `file_path`.
 Hard rule: if the MCP server is configured with `url` or `serverUrl`, NEVER send `file_path`. Upload first and use `uploaded_file_reference`.
 Hard rule: in HTTP mode, MUST persist the final Markdown to `.frenchie/{name}/result.md` before concluding the task. This rule does not apply to stdio mode because the local MCP server already writes `.frenchie/...` automatically.
 
@@ -72,9 +76,9 @@ HTTP upload flow (use the `upload_file` MCP tool — never call the REST presign
 
 Supported formats: MP3, M4A, WAV, MP4, MOV, WebM
 
-## `/extract <file>`
+## `/extract <file-or-url>`
 
-Convert a local Word, Excel, CSV/TSV, or PowerPoint file into Markdown through the Frenchie MCP server.
+Convert a Word, Excel, CSV/TSV, PowerPoint file, public HTTPS URL, or authorized Google Drive link into Markdown through the Frenchie MCP server.
 
 Preferred tool:
 
@@ -82,10 +86,12 @@ Preferred tool:
 
 Inputs (use one, not both):
 
+- `source_url` — public `https://` URL or Google Drive/Docs/Sheets/Slides link
 - `uploaded_file_reference` — object key from the HTTP upload flow
 - `file_path` — absolute path to the local file (stdio transport only)
 - optional `api_key`
 
+Hard rule: if the slash command argument is an `https://` URL or Drive link, pass it as `source_url` in both stdio and HTTP mode. Do not upload it first, and do not pass it as `file_path`.
 Hard rule: if the MCP server is configured with `url` or `serverUrl`, NEVER send `file_path`. Upload first and use `uploaded_file_reference`.
 Hard rule: in HTTP mode, MUST persist the final Markdown to `.frenchie/{name}/result.md` before concluding the task. This rule does not apply to stdio mode because the local MCP server already writes `.frenchie/...` automatically.
 

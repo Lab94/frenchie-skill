@@ -85,10 +85,9 @@ export class ApiClient {
 
   async createOcrJob(
     apiKey: string,
-    input: {
-      objectKey: string;
-      mimeType?: string;
-    }
+    input:
+      | { objectKey: string; mimeType?: string }
+      | { sourceUrl: string; mimeType?: string }
   ): Promise<OcrJobCreateResponse> {
     const payload = await this.requestJson("POST", "/jobs/ocr", apiKey, input);
     return ocrJobCreateResponseSchema.parse(payload);
@@ -96,11 +95,17 @@ export class ApiClient {
 
   async createTranscriptionJob(
     apiKey: string,
-    input: {
-      objectKey: string;
-      mimeType?: string;
-      options?: { language?: string; speakers?: boolean; speakerNames?: Record<string, string> };
-    }
+    input:
+      | {
+          objectKey: string;
+          mimeType?: string;
+          options?: { language?: string; speakers?: boolean; speakerNames?: Record<string, string> };
+        }
+      | {
+          sourceUrl: string;
+          mimeType?: string;
+          options?: { language?: string; speakers?: boolean; speakerNames?: Record<string, string> };
+        }
   ): Promise<TranscriptionJobCreateResponse> {
     const payload = await this.requestJson("POST", "/jobs/transcribe", apiKey, input);
     return transcriptionJobCreateResponseSchema.parse(payload);
@@ -123,10 +128,9 @@ export class ApiClient {
 
   async createExtractionJob(
     apiKey: string,
-    input: {
-      objectKey: string;
-      mimeType?: string;
-    }
+    input:
+      | { objectKey: string; mimeType?: string }
+      | { sourceUrl: string; mimeType?: string }
   ): Promise<ExtractionJobCreateResponse> {
     const payload = await this.requestJson("POST", "/jobs/extract", apiKey, input);
     return extractionJobCreateResponseSchema.parse(payload);

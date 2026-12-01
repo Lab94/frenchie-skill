@@ -1,6 +1,6 @@
 [![Frenchie — your agent's best friend.](https://getfrenchie.dev/brand/frenchie-readme-wordmark.svg)](https://getfrenchie.dev)
 
-[![smithery badge](https://smithery.ai/badge/lab94/frenchie)](https://smithery.ai/servers/lab94/frenchie)
+[![smithery badge](https://smithery.ai/badge/lab94/frenchie)](https://smithery.ai/servers/lab94/frenchie) [![mcptry](https://mcptry.com/badge/io.github.Lab94/frenchie-skill)](https://mcptry.com/servers/io.github.Lab94/frenchie-skill)
 
 # @lab94/frenchie
 
@@ -87,7 +87,7 @@ After login, your agent can call `ocr_to_markdown`, `transcribe_to_markdown`, `e
 
 ### Upgrading later
 
-When a new Frenchie version ships, the pinned package spec inside each MCP config (`@lab94/frenchie@0.5.0`) needs to point at the new version so `npx` stops serving a cached older bundle. Two upgrade commands cover everything:
+When a new Frenchie version ships, the pinned package spec inside each MCP config (`@lab94/frenchie@0.6.0`) needs to point at the new version so `npx` stops serving a cached older bundle. Two upgrade commands cover everything:
 
 ```bash
 # Project-scoped configs in this directory (.mcp.json, .cursor/mcp.json, .codex/config.toml, etc.)
@@ -127,7 +127,7 @@ URL:    https://mcp.getfrenchie.dev
 Header: Authorization: Bearer fr_your_key_here
 ```
 
-The same `@lab94/frenchie` skill files work in HTTP mode — install them once with `install --agent <name>` and the included SKILL.md will tell the agent to upload files via `upload_file` before calling OCR/transcription/extraction. Image generation does not need an upload step in HTTP mode; it returns a short-lived `imageUrl` that the agent should download for the user.
+The same `@lab94/frenchie` skill files work in HTTP mode — install them once with `install --agent <name>` and the included SKILL.md will tell the agent to upload local files via `upload_file` before calling OCR/transcription/extraction. Public HTTPS URLs and authorized Drive links use `source_url` directly. Image generation does not need an upload step in HTTP mode; it returns a short-lived `imageUrl` that the agent should download for the user.
 
 ## What you get
 
@@ -135,9 +135,9 @@ The same `@lab94/frenchie` skill files work in HTTP mode — install them once w
 
 | Command | What it does |
 |---------|-------------|
-| `/ocr <file>` | Parse a PDF or image into Markdown |
-| `/transcribe <file>` | Parse audio or video into a Markdown transcript |
-| `/extract <file>` | Parse DOCX, XLSX, CSV, TSV, or PPTX into Markdown |
+| `/ocr <file-or-url>` | Parse a PDF, image, public URL, or Drive link into Markdown |
+| `/transcribe <file-or-url>` | Parse audio, video, public URL, or Drive link into a Markdown transcript |
+| `/extract <file-or-url>` | Parse DOCX, XLSX, CSV, TSV, PPTX, public URL, or Drive link into Markdown |
 | `/generate-image <prompt>` | Generate a single image from a text prompt |
 | `/frenchie-status` | Check credits and recent jobs |
 

@@ -81,6 +81,26 @@ test("exports stable skill metadata and command list", () => {
   assert.equal(SKILL_ASSET_FILES.methodReadme, "method/README.md");
 });
 
+test("kit slash command docs route HTTPS and Drive URLs through source_url", () => {
+  for (const commandName of ["ocr", "transcribe", "extract"]) {
+    const commandDoc = readFileSync(
+      join(packageDirectory, "skills", "frenchie", "commands", `${commandName}.md`),
+      "utf8"
+    );
+
+    assert.match(
+      commandDoc,
+      /source_url/,
+      `${commandName} command should tell agents to pass URL and Drive inputs as source_url`
+    );
+    assert.match(
+      commandDoc,
+      /https:\/\/|Drive/i,
+      `${commandName} command should explicitly cover URL or Drive link arguments`
+    );
+  }
+});
+
 test("ships markdown assets and export entries for downstream consumers", () => {
   const packageJson = JSON.parse(readFileSync(join(packageDirectory, "package.json"), "utf8")) as {
     files?: string[];

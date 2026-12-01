@@ -254,19 +254,39 @@ export const uploadPresignResponseSchema = z.object({
   expiresIn: z.number().int().positive()
 });
 
-export const jobCreateSchema = z.object({
-  objectKey: z.string().trim().min(1).max(1024)
-});
+// Worker job-create payloads accept exactly one of:
+//   - `objectKey` (file already uploaded via /uploads/presign or /uploads/file)
+//   - `sourceUrl` (https URL the worker fetches through the SSRF-safe pipeline)
+// `sourceUrl` is the entry point for the URL & Google Drive ingestion feature.
+const sourceInputFields = {
+  objectKey: z.string().trim().min(1).max(1024).optional(),
+  sourceUrl: z.string().trim().min(1).max(2048).optional()
+};
 
-export const ocrJobCreateSchema = jobCreateSchema.extend({
-  mimeType: z
-    .string()
-    .refine(
-      (value) => SUPPORTED_OCR_MIME_TYPES.includes(value as (typeof SUPPORTED_OCR_MIME_TYPES)[number]),
-      "Unsupported OCR file type"
-    )
-    .optional()
-});
+const exactlyOneSource = (data: { objectKey?: string; sourceUrl?: string }) =>
+  Boolean(data.objectKey) !== Boolean(data.sourceUrl);
+
+const exactlyOneSourceMessage =
+  "Exactly one of objectKey or sourceUrl must be provided";
+
+export const jobCreateSchema = z.object(sourceInputFields).refine(
+  exactlyOneSource,
+  { message: exactlyOneSourceMessage, path: ["objectKey"] }
+);
+
+export const ocrJobCreateSchema = z
+  .object({
+    ...sourceInputFields,
+    mimeType: z
+      .string()
+      .refine(
+        (value) =>
+          SUPPORTED_OCR_MIME_TYPES.includes(value as (typeof SUPPORTED_OCR_MIME_TYPES)[number]),
+        "Unsupported OCR file type"
+      )
+      .optional()
+  })
+  .refine(exactlyOneSource, { message: exactlyOneSourceMessage, path: ["objectKey"] });
 
 export const transcriptionJobOptionsSchema = z
   .object({
@@ -276,32 +296,38 @@ export const transcriptionJobOptionsSchema = z
   })
   .optional();
 
-export const transcriptionJobCreateSchema = jobCreateSchema.extend({
-  mimeType: z
-    .string()
-    .refine(
-      (value) =>
-        SUPPORTED_TRANSCRIPTION_MIME_TYPES.includes(
-          value as (typeof SUPPORTED_TRANSCRIPTION_MIME_TYPES)[number]
-        ),
-      "Unsupported transcription file type"
-    )
-    .optional(),
-  options: transcriptionJobOptionsSchema
-});
+export const transcriptionJobCreateSchema = z
+  .object({
+    ...sourceInputFields,
+    mimeType: z
+      .string()
+      .refine(
+        (value) =>
+          SUPPORTED_TRANSCRIPTION_MIME_TYPES.includes(
+            value as (typeof SUPPORTED_TRANSCRIPTION_MIME_TYPES)[number]
+          ),
+        "Unsupported transcription file type"
+      )
+      .optional(),
+    options: transcriptionJobOptionsSchema
+  })
+  .refine(exactlyOneSource, { message: exactlyOneSourceMessage, path: ["objectKey"] });
 
-export const extractJobCreateSchema = jobCreateSchema.extend({
-  mimeType: z
-    .string()
-    .refine(
-      (value) =>
-        SUPPORTED_EXTRACTION_MIME_TYPES.includes(
-          value as (typeof SUPPORTED_EXTRACTION_MIME_TYPES)[number]
-        ),
-      "Unsupported extraction file type"
-    )
-    .optional()
-});
+export const extractJobCreateSchema = z
+  .object({
+    ...sourceInputFields,
+    mimeType: z
+      .string()
+      .refine(
+        (value) =>
+          SUPPORTED_EXTRACTION_MIME_TYPES.includes(
+            value as (typeof SUPPORTED_EXTRACTION_MIME_TYPES)[number]
+          ),
+        "Unsupported extraction file type"
+      )
+      .optional()
+  })
+  .refine(exactlyOneSource, { message: exactlyOneSourceMessage, path: ["objectKey"] });
 
 export type ExtractJobCreateSchema = z.infer<typeof extractJobCreateSchema>;
 
@@ -432,6 +458,11 @@ export const jobResponseSchema = z.object({
   status: jobStatusSchema,
   syncOrAsync: processingModeSchema,
   inputFilename: z.string().min(1),
+  // Decrypted source URL — populated only when the job was created via
+  // source_url and the request comes from the owning user. Frenchie never
+  // re-fetches a stored source URL on its own (Terms guarantee, AC E2);
+  // re-processing requires an explicit user action.
+  sourceUrl: z.string().optional(),
   creditsUsed: nonnegativeCreditAmountSchema.optional(),
   pageCount: z.number().int().optional(),
   durationMinutes: z.number().optional(),
@@ -547,14 +578,21 @@ const mcpUploadedFileReferenceInputSchema = z.object({
   api_key: z.string().min(1).optional()
 }).strict();
 
+const mcpSourceUrlInputSchema = z.object({
+  source_url: z.string().min(1).max(2048),
+  api_key: z.string().min(1).optional()
+}).strict();
+
 export const mcpOcrInputSchema = z.union([
   mcpFilePathInputSchema,
-  mcpUploadedFileReferenceInputSchema
+  mcpUploadedFileReferenceInputSchema,
+  mcpSourceUrlInputSchema
 ]);
 
 export const mcpExtractionInputSchema = z.union([
   mcpFilePathInputSchema,
-  mcpUploadedFileReferenceInputSchema
+  mcpUploadedFileReferenceInputSchema,
+  mcpSourceUrlInputSchema
 ]);
 
 const mcpTranscriptionFilePathInputSchema = z.object({
@@ -569,9 +607,16 @@ const mcpTranscriptionUploadedInputSchema = z.object({
   language: z.string().min(2).max(10).optional()
 }).strict();
 
+const mcpTranscriptionSourceUrlInputSchema = z.object({
+  source_url: z.string().min(1).max(2048),
+  api_key: z.string().min(1).optional(),
+  language: z.string().min(2).max(10).optional()
+}).strict();
+
 export const mcpTranscriptionInputSchema = z.union([
   mcpTranscriptionFilePathInputSchema,
-  mcpTranscriptionUploadedInputSchema
+  mcpTranscriptionUploadedInputSchema,
+  mcpTranscriptionSourceUrlInputSchema
 ]);
 
 export const mcpGetJobResultInputSchema = z.object({
@@ -696,6 +741,21 @@ export const mcpFetchResultFileInputSchema = z.object({
 export const dataSubjectRequestTypeSchema = z.enum(["deletion", "export"]);
 export const dataSubjectRequestStatusSchema = z.enum(["pending", "completed", "failed"]);
 
+export const integrationCredentialExportSchema = z.object({
+  provider: z.literal("GOOGLE_DRIVE"),
+  connectedEmail: z.string().email(),
+  scope: z.string().min(1),
+  status: z.enum(["CONNECTED", "RECONNECT_REQUIRED"]),
+  connectedAt: z.string().datetime()
+});
+
+export const drivePickerSelectionExportSchema = z.object({
+  fileId: z.string().min(1),
+  fileName: z.string().min(1),
+  mimeType: z.string().min(1),
+  pickedAt: z.string().datetime()
+});
+
 export const accountExportResponseSchema = z.object({
   user: z.object({
     id: z.string().min(1),
@@ -709,6 +769,12 @@ export const accountExportResponseSchema = z.object({
       type: jobTypeSchema,
       status: jobStatusSchema,
       inputFilename: z.string().min(1),
+      // sourceUrl is the user's original URL input for jobs created via
+      // source_url (URL ingestion or Drive). Decrypted server-side from
+      // the encrypted columns on Job and projected here so the user can
+      // see what URLs they submitted in their own DSR export. Omitted
+      // for upload-path jobs.
+      sourceUrl: z.string().url().optional(),
       creditsUsed: nonnegativeCreditAmountSchema.optional(),
       createdAt: z.string().datetime(),
       completedAt: z.string().datetime().optional()
@@ -732,7 +798,18 @@ export const accountExportResponseSchema = z.object({
       createdAt: z.string().datetime(),
       completedAt: z.string().datetime().optional()
     })
-  )
+  ),
+  // External integrations the user has connected. Drive is the only
+  // provider in v1; structure is provider-keyed for future expansion
+  // (Dropbox / OneDrive). Refresh + access tokens are never exported —
+  // only the metadata the user explicitly granted.
+  integrations: z.object({
+    googleDrive: integrationCredentialExportSchema.nullable()
+  }),
+  // Per-(user, fileId) Drive Picker authorisations. Empty when the user
+  // hasn't connected Drive or hasn't picked any files. File IDs are
+  // user-supplied (came from the Picker) so safe to export verbatim.
+  drivePickerSelections: z.array(drivePickerSelectionExportSchema)
 });
 
 export const accountDeleteResponseSchema = z.object({
@@ -754,3 +831,53 @@ export type ResultPresignStoreResponseSchema = z.infer<typeof resultPresignStore
 export type ResultDownloadUrlRequestSchema = z.infer<typeof resultDownloadUrlRequestSchema>;
 export type ResultDownloadUrlResponseSchema = z.infer<typeof resultDownloadUrlResponseSchema>;
 export type McpFetchResultFileInputSchema = z.infer<typeof mcpFetchResultFileInputSchema>;
+
+// ── Drive integration (Phase 6) ──────────────────────────────────────────
+// Response shapes for /integrations/google-drive/* dashboard endpoints.
+
+export const driveConnectionStatusResponseSchema = z.object({
+  connected: z.boolean(),
+  status: z.enum(["CONNECTED", "RECONNECT_REQUIRED"]).optional(),
+  connectedEmail: z.string().optional(),
+  scope: z.string().optional()
+});
+
+export const driveSelectionDtoSchema = z.object({
+  fileId: z.string().min(1),
+  fileName: z.string().min(1),
+  mimeType: z.string().min(1),
+  pickedAt: z.string().datetime()
+});
+
+export const driveSelectionsListResponseSchema = z.object({
+  selections: z.array(driveSelectionDtoSchema)
+});
+
+export const drivePickerConfigResponseSchema = z.object({
+  developerKey: z.string().min(1),
+  oauthAccessToken: z.string().min(1),
+  appId: z.string().min(1)
+});
+
+export const driveCallbackRequestSchema = z.object({
+  code: z.string().min(1),
+  codeVerifier: z.string().min(1),
+  redirectUri: z.string().url()
+});
+
+export const driveCallbackResponseSchema = z.object({
+  connectedEmail: z.string().min(1)
+});
+
+export type DriveConnectionStatusResponse = z.infer<
+  typeof driveConnectionStatusResponseSchema
+>;
+export type DriveSelectionDto = z.infer<typeof driveSelectionDtoSchema>;
+export type DriveSelectionsListResponse = z.infer<
+  typeof driveSelectionsListResponseSchema
+>;
+export type DrivePickerConfigResponse = z.infer<
+  typeof drivePickerConfigResponseSchema
+>;
+export type DriveCallbackRequest = z.infer<typeof driveCallbackRequestSchema>;
+export type DriveCallbackResponse = z.infer<typeof driveCallbackResponseSchema>;

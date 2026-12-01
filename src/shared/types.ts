@@ -154,9 +154,9 @@ export interface CheckoutSessionCreateResponse {
   checkoutUrl: string;
 }
 
-export interface JobCreateInput {
-  objectKey: string;
-}
+export type JobCreateInput =
+  | { objectKey: string; sourceUrl?: never }
+  | { sourceUrl: string; objectKey?: never };
 
 export type ImageGenerationFormat = "png" | "jpeg" | "webp";
 export type ImageGenerationSize =
@@ -268,6 +268,13 @@ export interface JobResponse {
   status: JobStatus;
   syncOrAsync: ProcessingMode;
   inputFilename: string;
+  /**
+   * Decrypted source URL — populated only when the job was created via
+   * source_url and the request comes from the owning user. Frenchie never
+   * re-fetches a stored source URL on its own; re-processing requires an
+   * explicit user action.
+   */
+  sourceUrl?: string;
   creditsUsed?: number;
   pageCount?: number;
   durationMinutes?: number;
@@ -410,17 +417,25 @@ export interface McpToolUploadedFileReferenceInput {
   api_key?: string;
 }
 
+export interface McpToolSourceUrlInput {
+  source_url: string;
+  api_key?: string;
+}
+
 export type OcrToMarkdownToolInput =
   | McpToolFilePathInput
-  | McpToolUploadedFileReferenceInput;
+  | McpToolUploadedFileReferenceInput
+  | McpToolSourceUrlInput;
 
 export type TranscribeToMarkdownToolInput =
   | (McpToolFilePathInput & { language?: string })
-  | (McpToolUploadedFileReferenceInput & { language?: string });
+  | (McpToolUploadedFileReferenceInput & { language?: string })
+  | (McpToolSourceUrlInput & { language?: string });
 
 export type ExtractToMarkdownToolInput =
   | McpToolFilePathInput
-  | McpToolUploadedFileReferenceInput;
+  | McpToolUploadedFileReferenceInput
+  | McpToolSourceUrlInput;
 
 export interface GetJobResultToolInput {
   job_id: string;
@@ -469,6 +484,12 @@ export interface AccountExportResponse {
     type: JobType;
     status: JobStatus;
     inputFilename: string;
+    /**
+     * The user's original `source_url` input for jobs created via URL or
+     * Drive ingestion. Decrypted server-side from `Job.sourceUrl*`
+     * encrypted columns. Omitted for upload-path jobs.
+     */
+    sourceUrl?: string;
     creditsUsed?: number;
     createdAt: string;
     completedAt?: string;
@@ -487,6 +508,30 @@ export interface AccountExportResponse {
     status: DataSubjectRequestStatus;
     createdAt: string;
     completedAt?: string;
+  }[];
+  /**
+   * External integrations the user has connected. Drive is the only
+   * provider in v1. Refresh + access tokens are NEVER exported — only
+   * the metadata the user explicitly granted via consent.
+   */
+  integrations: {
+    googleDrive: {
+      provider: "GOOGLE_DRIVE";
+      connectedEmail: string;
+      scope: string;
+      status: "CONNECTED" | "RECONNECT_REQUIRED";
+      connectedAt: string;
+    } | null;
+  };
+  /**
+   * Per-(user, fileId) Drive Picker authorisations. Empty when the user
+   * hasn't connected Drive or hasn't picked any files yet.
+   */
+  drivePickerSelections: {
+    fileId: string;
+    fileName: string;
+    mimeType: string;
+    pickedAt: string;
   }[];
 }
 
