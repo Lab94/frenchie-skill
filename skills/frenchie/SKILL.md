@@ -144,6 +144,7 @@ In stdio mode, this structure is created automatically — no extra steps needed
 | Insufficient credits | Tell user to top up at the Frenchie dashboard |
 | Job failed | Surface the backend error message |
 | Result expired | Explain history remains but Markdown payload is gone |
+| `DRIVE_FILE_NOT_PICKED` | Show the user the Drive Picker link from the error and ask them to select the file. Then call the same tool again with the same arguments plus `wait_for_drive_access: true` (Frenchie waits up to 90 s for the selection). In stdio mode Frenchie already opened the link in the browser and waited once |
 
 ## Status Check
 

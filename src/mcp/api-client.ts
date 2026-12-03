@@ -1,4 +1,5 @@
 import {
+  driveAuthorizationStatusResponseSchema,
   imageGenerationJobCreateResponseSchema,
   extractionJobCreateResponseSchema,
   jobResponseSchema,
@@ -17,6 +18,7 @@ import {
   type JobResponse,
   type JobResultResponse,
   type OcrJobCreateResponse,
+  type DriveAuthorizationStatusResponse,
   type ResultDownloadUrlResponse,
   type ResultPresignStoreResponse,
   type TranscriptionJobCreateResponse,
@@ -134,6 +136,16 @@ export class ApiClient {
   ): Promise<ExtractionJobCreateResponse> {
     const payload = await this.requestJson("POST", "/jobs/extract", apiKey, input);
     return extractionJobCreateResponseSchema.parse(payload);
+  }
+
+  /** Whether the user has picked this Drive file in the Drive Picker yet. */
+  async getDriveAuthorization(apiKey: string, fileId: string): Promise<DriveAuthorizationStatusResponse> {
+    const payload = await this.requestJson(
+      "GET",
+      `/integrations/google-drive/authorizations/${encodeURIComponent(fileId)}`,
+      apiKey
+    );
+    return driveAuthorizationStatusResponseSchema.parse(payload);
   }
 
   async getJob(apiKey: string, jobId: string): Promise<JobResponse> {

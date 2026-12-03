@@ -87,7 +87,7 @@ After login, your agent can call `ocr_to_markdown`, `transcribe_to_markdown`, `e
 
 ### Upgrading later
 
-When a new Frenchie version ships, the pinned package spec inside each MCP config (`@lab94/frenchie@0.6.0`) needs to point at the new version so `npx` stops serving a cached older bundle. Two upgrade commands cover everything:
+When a new Frenchie version ships, the pinned package spec inside each MCP config (`@lab94/frenchie@0.7.0`) needs to point at the new version so `npx` stops serving a cached older bundle. Two upgrade commands cover everything:
 
 ```bash
 # Project-scoped configs in this directory (.mcp.json, .cursor/mcp.json, .codex/config.toml, etc.)

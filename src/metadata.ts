@@ -1,6 +1,6 @@
 export const SKILL_PACKAGE_NAME = "@lab94/frenchie";
 export const MCP_SERVER_NAME = "frenchie-mcp";
-export const MCP_SERVER_VERSION = "0.5.0";
+export const MCP_SERVER_VERSION = "0.7.0";
 export const MCP_REGISTRY_NAME = "io.github.Lab94/frenchie-skill";
 
 export const FRENCHIE_KIT_COMMANDS = [

@@ -17,6 +17,7 @@ export const SUPPORTED_TRANSCRIPTION_MIME_TYPES = [
   "audio/mpeg",
   "audio/mp3",
   "audio/m4a",
+  "audio/x-m4a",
   "audio/wav",
   "audio/x-wav",
   "audio/wave",

@@ -580,7 +580,8 @@ const mcpUploadedFileReferenceInputSchema = z.object({
 
 const mcpSourceUrlInputSchema = z.object({
   source_url: z.string().min(1).max(2048),
-  api_key: z.string().min(1).optional()
+  api_key: z.string().min(1).optional(),
+  wait_for_drive_access: z.boolean().optional()
 }).strict();
 
 export const mcpOcrInputSchema = z.union([
@@ -610,7 +611,8 @@ const mcpTranscriptionUploadedInputSchema = z.object({
 const mcpTranscriptionSourceUrlInputSchema = z.object({
   source_url: z.string().min(1).max(2048),
   api_key: z.string().min(1).optional(),
-  language: z.string().min(2).max(10).optional()
+  language: z.string().min(2).max(10).optional(),
+  wait_for_drive_access: z.boolean().optional()
 }).strict();
 
 export const mcpTranscriptionInputSchema = z.union([
@@ -853,6 +855,15 @@ export const driveSelectionsListResponseSchema = z.object({
   selections: z.array(driveSelectionDtoSchema)
 });
 
+/**
+ * GET /integrations/google-drive/authorizations/:fileId. Lets the MCP server
+ * wait for the user to pick a file in the Drive Picker before it retries.
+ */
+export const driveAuthorizationStatusResponseSchema = z.object({
+  fileId: z.string().min(1),
+  authorized: z.boolean()
+});
+
 export const drivePickerConfigResponseSchema = z.object({
   developerKey: z.string().min(1),
   oauthAccessToken: z.string().min(1),
@@ -873,6 +884,9 @@ export type DriveConnectionStatusResponse = z.infer<
   typeof driveConnectionStatusResponseSchema
 >;
 export type DriveSelectionDto = z.infer<typeof driveSelectionDtoSchema>;
+export type DriveAuthorizationStatusResponse = z.infer<
+  typeof driveAuthorizationStatusResponseSchema
+>;
 export type DriveSelectionsListResponse = z.infer<
   typeof driveSelectionsListResponseSchema
 >;

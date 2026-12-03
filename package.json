@@ -1,7 +1,7 @@
 {
   "name": "@lab94/frenchie",
   "mcpName": "io.github.Lab94/frenchie-skill",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "description": "Frenchie — your agent's best friend. MCP-first multimodal Kit, Method workflow toolkit, and stdio MCP server for agents: OCR, transcription, file extraction, image generation, and product development process.",
   "license": "MIT",
   "homepage": "https://www.getfrenchie.dev/",

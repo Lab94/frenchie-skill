@@ -420,6 +420,11 @@ export interface McpToolUploadedFileReferenceInput {
 export interface McpToolSourceUrlInput {
   source_url: string;
   api_key?: string;
+  /**
+   * Google Drive links only: wait (up to the smart-wait budget) for the user
+   * to select the file in the Drive Picker before starting the job.
+   */
+  wait_for_drive_access?: boolean;
 }
 
 export type OcrToMarkdownToolInput =

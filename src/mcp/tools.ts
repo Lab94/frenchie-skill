@@ -32,6 +32,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { z } from "zod";
 import { ApiClient, ApiError } from "./api-client.js";
+import { DRIVE_FILE_NOT_PICKED, readApiErrorDetails } from "./drive-access.js";
 import { prepareExtractionLocalFile, prepareOcrLocalFile, prepareTranscriptionLocalFile } from "./local-file.js";
 
 export interface ToolOptions {
@@ -43,6 +44,11 @@ export interface ToolOptions {
   smartWaitTimeoutMs: number;
   outputDir: string;
   transportMode: "stdio" | "http";
+  /**
+   * Opens a Drive Picker link in the user's browser and resolves true when it
+   * did. Set in stdio mode only: a remote HTTP server has no browser to open.
+   */
+  openDrivePicker?: (url: string) => Promise<boolean>;
 }
 
 const HTTP_FILE_PATH_ERROR =
@@ -70,6 +76,12 @@ const createJobToolInputShape = {
     .optional()
     .describe(
       "Public https:// URL Frenchie should fetch on the user's behalf. Works in both stdio and HTTP transports. The worker validates the URL, blocks private-network targets (SSRF), follows up to 3 redirects, and caps the body size. Use this when the file lives on the open web instead of the user's machine or a Frenchie upload."
+    ),
+  wait_for_drive_access: z
+    .boolean()
+    .optional()
+    .describe(
+      "Google Drive source_url only. Set to true when calling again after a DRIVE_FILE_NOT_PICKED error, once you have shown the user the Drive Picker link: Frenchie waits up to 90 seconds for the user to select the file, then starts the job."
     ),
   api_key: z
     .string()
@@ -670,10 +682,15 @@ async function runOcrTool(rawArgs: unknown, options: ToolOptions): Promise<ToolR
   }
 
   if (isSourceUrlInput(args)) {
-    const response = await options.apiClient.createOcrJob(apiKey, {
-      sourceUrl: args.source_url
-    });
-    const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.source_url));
+    const { response, waitedMs } = await createJobWithDriveAccess(apiKey, args, options, () =>
+      options.apiClient.createOcrJob(apiKey, { sourceUrl: args.source_url })
+    );
+    const result = await resolveCreateJobResponse(
+      apiKey,
+      response,
+      withRemainingSmartWait(options, waitedMs),
+      friendlyNameFromPath(args.source_url)
+    );
     return { ...result, apiKey };
   }
 
@@ -709,11 +726,18 @@ async function runTranscriptionTool(
   }
 
   if (isSourceUrlInput(args)) {
-    const response = await options.apiClient.createTranscriptionJob(apiKey, {
-      sourceUrl: args.source_url,
-      options: transcriptionOptions
-    });
-    const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.source_url));
+    const { response, waitedMs } = await createJobWithDriveAccess(apiKey, args, options, () =>
+      options.apiClient.createTranscriptionJob(apiKey, {
+        sourceUrl: args.source_url,
+        options: transcriptionOptions
+      })
+    );
+    const result = await resolveCreateJobResponse(
+      apiKey,
+      response,
+      withRemainingSmartWait(options, waitedMs),
+      friendlyNameFromPath(args.source_url)
+    );
     return { ...result, apiKey };
   }
 
@@ -742,10 +766,15 @@ async function runExtractTool(rawArgs: unknown, options: ToolOptions): Promise<T
   }
 
   if (isSourceUrlInput(args)) {
-    const response = await options.apiClient.createExtractionJob(apiKey, {
-      sourceUrl: args.source_url
-    });
-    const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.source_url));
+    const { response, waitedMs } = await createJobWithDriveAccess(apiKey, args, options, () =>
+      options.apiClient.createExtractionJob(apiKey, { sourceUrl: args.source_url })
+    );
+    const result = await resolveCreateJobResponse(
+      apiKey,
+      response,
+      withRemainingSmartWait(options, waitedMs),
+      friendlyNameFromPath(args.source_url)
+    );
     return { ...result, apiKey };
   }
 
@@ -754,6 +783,124 @@ async function runExtractTool(rawArgs: unknown, options: ToolOptions): Promise<T
   });
   const result = await resolveCreateJobResponse(apiKey, response, options, friendlyNameFromPath(args.uploaded_file_reference));
   return { ...result, apiKey };
+}
+
+/**
+ * The user has not picked a Drive file in the Drive Picker yet. Carries what
+ * the agent needs to tell the user, and how long Frenchie already waited.
+ */
+class DriveAccessPendingError extends Error {
+  constructor(
+    readonly fileId: string,
+    readonly dashboardUrl: string,
+    readonly outcome: { browserOpened: boolean; waitedSeconds?: number; waitBudgetSeconds: number }
+  ) {
+    super("This Google Drive file has not been selected in the Drive Picker yet.");
+    this.name = "DriveAccessPendingError";
+  }
+}
+
+/**
+ * Creates a job from a source URL. When the worker answers
+ * DRIVE_FILE_NOT_PICKED, this waits for the user to pick the file and tries
+ * once more, so the job starts without the user going back to their agent:
+ *
+ * - stdio: opens the Drive Picker link in the user's browser and waits.
+ * - HTTP (or stdio with wait_for_drive_access): waits only when the agent asks,
+ *   because the agent has to show the user the link first.
+ *
+ * Waiting shares the smart-wait budget with the job itself; `waitedMs` is how
+ * much of it is gone.
+ */
+async function createJobWithDriveAccess<T>(
+  apiKey: string,
+  args: { wait_for_drive_access?: boolean },
+  options: ToolOptions,
+  create: () => Promise<T>
+): Promise<{ response: T; waitedMs: number }> {
+  try {
+    return { response: await create(), waitedMs: 0 };
+  } catch (error) {
+    const pending = readDriveFileNotPicked(error);
+    if (!pending) throw error;
+
+    const waitBudgetSeconds = Math.round(options.smartWaitTimeoutMs / 1000);
+    let browserOpened = false;
+    if (args.wait_for_drive_access !== true) {
+      if (options.transportMode === "stdio" && options.openDrivePicker) {
+        browserOpened = await options.openDrivePicker(pending.dashboardUrl);
+      }
+      if (!browserOpened) {
+        throw new DriveAccessPendingError(pending.fileId, pending.dashboardUrl, { browserOpened, waitBudgetSeconds });
+      }
+    }
+
+    const startedAt = Date.now();
+    const authorized = await waitForDriveAuthorization(apiKey, pending.fileId, options);
+    if (!authorized) {
+      throw new DriveAccessPendingError(pending.fileId, pending.dashboardUrl, {
+        browserOpened,
+        waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
+        waitBudgetSeconds
+      });
+    }
+
+    return { response: await create(), waitedMs: Date.now() - startedAt };
+  }
+}
+
+function readDriveFileNotPicked(error: unknown): { fileId: string; dashboardUrl: string } | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const details = readApiErrorDetails(error.payload);
+  if (details.code !== DRIVE_FILE_NOT_PICKED || !details.fileId || !details.dashboardUrl) {
+    return undefined;
+  }
+  return { fileId: details.fileId, dashboardUrl: details.dashboardUrl };
+}
+
+/**
+ * Polls until the user has picked the file or the smart-wait budget runs out.
+ * A failed check (an older worker without the endpoint, a network error)
+ * stops the wait, so the agent gets the link instead of a stuck call.
+ */
+async function waitForDriveAuthorization(apiKey: string, fileId: string, options: ToolOptions): Promise<boolean> {
+  const deadline = Date.now() + options.smartWaitTimeoutMs;
+  while (true) {
+    let authorized: boolean;
+    try {
+      ({ authorized } = await options.apiClient.getDriveAuthorization(apiKey, fileId));
+    } catch {
+      return false;
+    }
+    if (authorized) return true;
+    if (Date.now() >= deadline) return false;
+    await sleep(options.smartWaitIntervalMs);
+  }
+}
+
+function withRemainingSmartWait(options: ToolOptions, waitedMs: number): ToolOptions {
+  if (waitedMs === 0) return options;
+  return { ...options, smartWaitTimeoutMs: Math.max(0, options.smartWaitTimeoutMs - waitedMs) };
+}
+
+function formatDriveAccessPending(error: DriveAccessPendingError): string {
+  const { browserOpened, waitedSeconds, waitBudgetSeconds } = error.outcome;
+  const lines = [
+    `${DRIVE_FILE_NOT_PICKED}: The user has not selected this Google Drive file for Frenchie yet.`,
+    `Drive file ID: ${error.fileId}`,
+    `Drive Picker link: ${error.dashboardUrl}`
+  ];
+  if (browserOpened && waitedSeconds !== undefined) {
+    lines.push(
+      `Frenchie opened this link in the user's browser and waited ${waitedSeconds} seconds, but the file was not selected.`
+    );
+  } else if (waitedSeconds !== undefined) {
+    lines.push(`Frenchie waited ${waitedSeconds} seconds, but the file was not selected.`);
+  }
+  lines.push(
+    `Next step: show the user the Drive Picker link and ask them to select the file. Then call this tool again with the same arguments and wait_for_drive_access: true. Frenchie waits up to ${waitBudgetSeconds} seconds for the selection, then starts the job.`
+  );
+  return lines.join("\n");
 }
 
 function renderMarkdownJobResult(
@@ -1270,35 +1417,20 @@ function withToolErrors(callback: (args: unknown) => Promise<unknown>) {
 }
 
 function formatToolError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const payload = asApiErrorPayload(error.payload);
-    const code = typeof payload?.code === "string" ? payload.code : undefined;
-    const fileId = typeof payload?.fileId === "string" ? payload.fileId : undefined;
-    const dashboardUrl =
-      typeof payload?.dashboardUrl === "string" ? payload.dashboardUrl : undefined;
+  if (error instanceof DriveAccessPendingError) {
+    return formatDriveAccessPending(error);
+  }
 
-    const lines = [code ? `${code}: ${error.message}` : error.message];
+  if (error instanceof ApiError) {
+    const { code, message, fileId, dashboardUrl } = readApiErrorDetails(error.payload);
+    const text = message ?? error.message;
+    const lines = [code ? `${code}: ${text}` : text];
     if (fileId) lines.push(`Drive file ID: ${fileId}`);
     if (dashboardUrl) lines.push(`Open the Drive Picker: ${dashboardUrl}`);
     return lines.join("\n");
   }
 
   return error instanceof Error ? error.message : "Unexpected MCP error.";
-}
-
-function asApiErrorPayload(payload: unknown): {
-  code?: unknown;
-  dashboardUrl?: unknown;
-  fileId?: unknown;
-} | undefined {
-  if (payload && typeof payload === "object") {
-    return payload as {
-      code?: unknown;
-      dashboardUrl?: unknown;
-      fileId?: unknown;
-    };
-  }
-  return undefined;
 }
 
 function resolveApiKey(inputApiKey: string | undefined, defaultApiKey: string | undefined): string {

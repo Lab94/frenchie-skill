@@ -7,6 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "../metadata.js";
 import { ApiClient } from "./api-client.js";
+import { createDrivePickerOpener } from "./drive-access.js";
 import { registerTools } from "./tools.js";
 
 const DEFAULT_SMART_WAIT_INTERVAL_MS = 3000;
@@ -27,6 +28,11 @@ export interface McpServerOptions {
    * from the `X-Frenchie-Default-Language` request header per session.
    */
   defaultLanguage?: string;
+  /**
+   * Overrides how a Drive Picker link is opened in the user's browser.
+   * Defaults to the system browser in stdio mode and to nothing over HTTP.
+   */
+  openDrivePicker?: (url: string) => Promise<boolean>;
 }
 
 export interface HttpApp {
@@ -49,6 +55,7 @@ export function normalizeLanguageHint(value: string | string[] | undefined | nul
 }
 
 export function createMcpServer(options: McpServerOptions): McpServer {
+  const transportMode = options.transportMode ?? "stdio";
   const server = new McpServer({
     name: MCP_SERVER_NAME,
     version: MCP_SERVER_VERSION
@@ -64,7 +71,10 @@ export function createMcpServer(options: McpServerOptions): McpServer {
     smartWaitIntervalMs: options.smartWaitIntervalMs ?? DEFAULT_SMART_WAIT_INTERVAL_MS,
     smartWaitTimeoutMs: options.smartWaitTimeoutMs ?? DEFAULT_SMART_WAIT_TIMEOUT_MS,
     outputDir: options.outputDir ?? process.cwd(),
-    transportMode: options.transportMode ?? "stdio"
+    transportMode,
+    openDrivePicker:
+      options.openDrivePicker ??
+      (transportMode === "stdio" ? createDrivePickerOpener(options.apiUrl) : undefined)
   });
 
   return server;

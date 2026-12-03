@@ -215,3 +215,4 @@ In stdio mode, results are automatically saved to `.frenchie/{jobId}/` — no ex
 - If the worker reports insufficient credits, tell the user to top up before retrying
 - If a job fails, surface the backend error message when available
 - If the result expired, explain that the job history remains but the stored Markdown payload is gone
+- If a Drive link returns `DRIVE_FILE_NOT_PICKED`, show the user the Drive Picker link from the error and ask them to select the file (the Picker shows only that file). Then call the same tool again with the same arguments plus `wait_for_drive_access: true`; Frenchie waits up to 90 seconds for the selection and then runs the job. In stdio mode Frenchie has usually opened the link in the user's browser already and waited once, so the error only comes back if the user did not select the file in time
