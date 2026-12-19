@@ -27,6 +27,14 @@ Decision thresholds:
 
 Always list blocking findings before the score summary.
 
+## Lead / Implementer Mode
+
+In Lead / Implementer mode (`workflows/lead-implementer.md`), the Lead reviews the diff, not its memory of the plan.
+
+- Tag each finding `fixable here` (same files and scope, no new dependency, no spec change) or `later`.
+- List `later` items as follow-ups under `## Recommendation`.
+- Recommend `/fix-review` for the `fixable here` findings.
+
 ## Artifact Contract
 
 `/pr-review` must produce or update `08-review-report.md` in the active feature folder. Replying in chat alone is not enough — `/method-check`, `/redo` cascade, and downstream consumers rely on the artifact being on disk.

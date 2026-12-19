@@ -2408,9 +2408,49 @@ Examples:
 `);
 }
 
+// ─── Node version guard ───────────────────────────────────────────────────────
+
+// npx only warns on an `engines` mismatch, and agents spawn us with whatever
+// Node is first on their PATH, so check it ourselves. The minimum comes from
+// `engines.node` in package.json so the two never drift apart.
+const NODE_VERSION_HELP_URL = "https://getfrenchie.dev/docs/troubleshooting#node-too-old";
+// Commands that write skills or MCP config refuse to run on an older Node.
+const NODE_VERSION_STRICT_COMMANDS = new Set(["install", "login", "update"]);
+
+function minimumNodeMajor() {
+  const range = (require("../package.json").engines || {}).node || "";
+  const match = /(\d+)/.exec(range);
+  return match ? Number(match[1]) : null;
+}
+
+function checkNodeVersion() {
+  const minimum = minimumNodeMajor();
+  const found = process.versions.node;
+  const major = Number.parseInt(found, 10);
+  if (minimum === null || !Number.isFinite(major) || major >= minimum) return;
+
+  if (NODE_VERSION_STRICT_COMMANDS.has(command)) {
+    console.error(`! Frenchie needs Node.js ${minimum} or newer. This is Node.js ${found}.`);
+    console.error(`  Check your version with \`node -v\`, install Node.js ${minimum}+ from https://nodejs.org`);
+    console.error(`  (with nvm: \`nvm install ${minimum} && nvm use ${minimum}\`), then run this command again.`);
+    console.error(`  More help: ${NODE_VERSION_HELP_URL}`);
+    process.exit(1);
+  }
+
+  if (command === "mcp") {
+    // stdout carries MCP JSON-RPC, so warn on stderr only and keep serving:
+    // a setup that works today should not break in the middle of a session.
+    console.error(
+      `! Frenchie needs Node.js ${minimum} or newer, but this MCP server is running on Node.js ${found}. ` +
+      `Upgrade Node.js, then re-run \`npx @lab94/frenchie@latest install\` so your MCP config uses it. ${NODE_VERSION_HELP_URL}`
+    );
+  }
+}
+
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 (async () => {
+  checkNodeVersion();
   switch (command) {
     case "list":
       cmdList();

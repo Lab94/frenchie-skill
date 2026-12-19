@@ -11,8 +11,9 @@ Flow:
 3. Resolve `.frenchie/method.config.json`; use defaults if missing.
 4. Locate or propose the feature artifact folder.
 5. Check stale artifacts, branch/worktree alignment, and missing recommended artifacts.
-6. Consult the selected workflow as the source of truth, recommend exactly one next Method command, and execute it on user confirmation.
-7. Never execute `/release` automatically.
+6. Pick the execution mode by Task Size (see `## Roles / Execution Mode`).
+7. Consult the selected workflow as the source of truth, recommend exactly one next Method command, and execute it on user confirmation.
+8. Never execute `/release` automatically.
 
 ## Freeform implementation request handling
 
@@ -55,6 +56,12 @@ State size based on the agent's scope assessment from `/requirement` output (`XS
 ## Selected Workflow
 
 Name the workflow: standard feature, bug fix, hotfix, documentation, spike, or refactor/maintenance. Use refactor/maintenance for `refactor`, `tech-debt`, and `dep-bump`.
+
+## Roles / Execution Mode
+
+State `lead-implementer` or `single-agent`. Name who plays Lead, Implementer, and Designer, and which gate is open: prototype, open questions, or none.
+
+Medium, Large, and Epic sub-tasks default to Lead / Implementer mode per `workflows/lead-implementer.md`. XS, Small, and hotfix tasks may run single-agent. Record the choice in `state.json.decisions[]`.
 
 ## Current State
 

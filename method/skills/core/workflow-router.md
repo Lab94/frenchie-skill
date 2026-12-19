@@ -27,6 +27,10 @@ When presenting recommendations, treat the selected workflow below as the source
 
 For `xs` and `small` work where the agent's scope hint reports no sensitive paths and no architecture impact, several conditional commands above are not recommended. The user can always invoke them anyway, and the router will not stand in the way.
 
+## Execution Mode
+
+Medium, Large, and Epic sub-tasks default to Lead / Implementer mode per `workflows/lead-implementer.md`. XS, Small, and hotfix tasks may use a single agent. Record the choice in `state.json.decisions[]`.
+
 ## Direct invocation
 
 Any of the commands above can be invoked directly at any time. The orchestrator's recommended sequence is advisory. Method emits warnings for missing recommended prereqs (see `skills/core/gate-check.md`) but does not refuse to proceed.

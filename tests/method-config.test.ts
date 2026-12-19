@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   DEFAULT_METHOD_CONFIG,
   DEFAULT_METHOD_SKILL_TRIGGERS,
@@ -626,7 +626,8 @@ test("template resolver ships built-in fallbacks for every Method artifact", () 
     ["07-walkthrough.md", "walkthrough", "## AC Verification"],
     ["08-review-report.md", "review-report", "## Quality Score"],
     ["09-release-checklist.md", "release-checklist", "## Approval"],
-    ["10-postmortem.md", "postmortem", "## Root Cause"]
+    ["10-postmortem.md", "postmortem", "## Root Cause"],
+    ["11-implementer-handoff.md", "implementer-handoff", "## Hard Rules"]
   ];
 
   for (const [filename, artifactType, expectedSection] of templates) {
@@ -643,4 +644,102 @@ test("template resolver ships built-in fallbacks for every Method artifact", () 
     assert.notEqual(fallback.template.trim(), "", `${filename} built-in fallback must not be empty`);
     assert.notEqual(fallback.warnings.length, 0, `${filename} should explain why it fell back`);
   }
+});
+
+test("built-in templates match the shipped template files", () => {
+  const templatesDirectory = resolve(import.meta.dirname, "..", "method", "templates");
+  const names = [
+    "00-source-context.md",
+    "01-requirement.md",
+    "02-acceptance-criteria.md",
+    "03-test-case.md",
+    "04-implementation-plan.md",
+    "05-design.md",
+    "06-test-report.md",
+    "07-walkthrough.md",
+    "08-review-report.md",
+    "09-release-checklist.md",
+    "10-postmortem.md",
+    "11-implementer-handoff.md"
+  ];
+
+  for (const name of names) {
+    const resolved = resolveMethodTemplate(name);
+    assert.equal(resolved.source, "built-in", `${name} should resolve to a built-in template`);
+    assert.equal(
+      resolved.template,
+      readFileSync(join(templatesDirectory, name), "utf8"),
+      `${name} built-in string should equal the shipped template file`
+    );
+  }
+});
+
+test("validatePreImplementReadiness does not require or block the Implementer handoff", () => {
+  const readyArtifact = { status: "ready", dependencies: [] };
+  const baseState = {
+    schemaVersion: 1,
+    feature: "lead-implementer-flow",
+    taskType: "new-feature",
+    taskSize: "medium",
+    currentStage: "task-plan",
+    artifactRoot: ".frenchie/docs/feature/lead-implementer-flow",
+    openQuestions: [],
+    decisions: []
+  };
+  const requiredArtifacts = {
+    "01-requirement.md": readyArtifact,
+    "02-acceptance-criteria.md": readyArtifact,
+    "03-test-case.md": readyArtifact,
+    "04-implementation-plan.md": readyArtifact
+  };
+
+  const withHandoff = validatePreImplementReadiness({
+    ...baseState,
+    artifacts: { ...requiredArtifacts, "11-implementer-handoff.md": readyArtifact }
+  });
+  assert.equal(withHandoff.ok, true, withHandoff.blockers.join("\n"));
+  assert.doesNotMatch(withHandoff.blockers.join("\n"), /11-implementer-handoff/);
+
+  const withoutHandoff = validatePreImplementReadiness({ ...baseState, artifacts: requiredArtifacts });
+  assert.equal(withoutHandoff.ok, true, withoutHandoff.blockers.join("\n"));
+});
+
+test("validatePreImplementReadiness accepts an away-mode deferral and blocks a still-open question", () => {
+  const readyArtifact = { status: "ready", dependencies: [] };
+  const baseState = {
+    schemaVersion: 1,
+    feature: "away-mode-flow",
+    taskType: "new-feature",
+    taskSize: "medium",
+    currentStage: "task-plan",
+    artifactRoot: ".frenchie/docs/feature/away-mode-flow",
+    artifacts: {
+      "01-requirement.md": readyArtifact,
+      "02-acceptance-criteria.md": readyArtifact,
+      "03-test-case.md": readyArtifact,
+      "04-implementation-plan.md": readyArtifact
+    }
+  };
+  const question = "Which paid service should we use?";
+
+  const deferred = validatePreImplementReadiness({
+    ...baseState,
+    openQuestions: [],
+    decisions: [
+      {
+        at: "2026-12-08T00:00:00Z",
+        decision: `away-mode: deferred question ${question}; handoff excludes the paid-service wiring`,
+        reason: "owner unavailable"
+      }
+    ]
+  });
+  assert.equal(deferred.ok, true, deferred.blockers.join("\n"));
+
+  const stillOpen = validatePreImplementReadiness({
+    ...baseState,
+    openQuestions: [question],
+    decisions: []
+  });
+  assert.equal(stillOpen.ok, false);
+  assert.match(stillOpen.blockers.join("\n"), /open questions/i);
 });

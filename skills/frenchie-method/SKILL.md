@@ -138,6 +138,8 @@ The full sequence the orchestrator (`/frenchie-method`) recommends for productio
 → /job-done
 ```
 
+Medium and Large tasks run in Lead / Implementer mode by default: the Lead plans, gates, and reviews and never writes product code; a separate Implementer builds and tests from `11-implementer-handoff.md`. See `method/workflows/lead-implementer.md` and `method/adapters/<host>/routing.md`.
+
 ## Source Files
 
 When this package is available locally, Method source lives under `method/`:

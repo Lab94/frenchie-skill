@@ -15,6 +15,15 @@ Run the pre-implement readiness check before touching code:
 5. Treat `security-review.md` in `state.json.artifacts` as a non-canonical Method artifact. `/security-review` updates the `## Security` and `## Risks` sections of `04-implementation-plan.md`; mirror or move the decisions there before implementation.
 6. If `state.json` is invalid, repair state.json before editing code by regenerating it from canonical artifacts. The repaired state needs `schemaVersion`, `artifactRoot`, and `artifacts.{file}.status` plus `artifacts.{file}.dependencies` entries.
 
+## Lead / Implementer Mode
+
+In Lead / Implementer mode (`workflows/lead-implementer.md`), the Implementer runs `/implement` from `11-implementer-handoff.md`. The readiness check and Decision Reconciliation still apply.
+
+- The Implementer stops and reports to the Lead instead of asking the owner, adding a dependency, or changing a planned decision.
+- The Lead does not edit the worktree while the Implementer works.
+- An `away-mode: deferred question ...` decision is a recorded deferral, not an answer. The part it names is out of scope, so do not build it.
+- If `state.json.decisions[]` records the mode but `11-implementer-handoff.md` is missing, warn and recommend `/task-plan`.
+
 ## Decision Reconciliation
 
 Before editing code, do a semantic consistency pass across `01-requirement.md`, `02-acceptance-criteria.md`, `03-test-case.md`, `04-implementation-plan.md`, and `05-design.md` when present:

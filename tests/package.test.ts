@@ -674,6 +674,77 @@ test("setup command advertises stdio as recommended and keeps HTTP as fallback",
   assert.doesNotMatch(result.stdout, /For hosted agents[\s\S]*Antigravity/);
 });
 
+async function writeFakeNodeVersionPreload(version: string): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "frenchie-fake-node-"));
+  const preload = join(directory, "fake-node-version.cjs");
+  await writeFile(
+    preload,
+    `Object.defineProperty(process, "versions", { value: { ...process.versions, node: ${JSON.stringify(version)} } });\n`
+  );
+  return preload;
+}
+
+function tsupTargets(source: string): string[] {
+  return [...source.matchAll(/target: "(node\d+)"/g)].map((match) => match[1]);
+}
+
+test("package requires Node.js 22+ and its tsup builds target the same version", () => {
+  const pkg = JSON.parse(readFileSync(join(packageDirectory, "package.json"), "utf8"));
+  assert.equal(pkg.engines.node, ">=22.0.0");
+
+  const targets = tsupTargets(readFileSync(join(packageDirectory, "tsup.config.ts"), "utf8"));
+  assert.ok(targets.length > 0, "tsup.config.ts should declare a target");
+  assert.deepEqual(targets, targets.map(() => "node22"));
+});
+
+for (const args of [["install", "--dry-run"], ["update"]]) {
+  test(`${args[0]} refuses to run on a Node.js older than engines.node`, async () => {
+    const preload = await writeFakeNodeVersionPreload("20.11.0");
+    const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-old-node-"));
+    const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-old-node-home-"));
+    const result = spawnSync(
+      process.execPath,
+      ["--require", preload, join(packageDirectory, "bin", "install.cjs"), ...args],
+      { cwd: projectDirectory, encoding: "utf8", env: { ...process.env, HOME: fakeHome } }
+    );
+
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /Frenchie needs Node\.js 22 or newer\. This is Node\.js 20\.11\.0\./);
+    assert.match(result.stderr, /`node -v`/);
+    assert.match(result.stderr, /https:\/\/getfrenchie\.dev\/docs\/troubleshooting#node-too-old/);
+    assert.deepEqual(readdirSync(projectDirectory), [], "nothing should be written on an unsupported Node.js");
+  });
+}
+
+test("mcp warns on stderr but keeps running on a Node.js older than engines.node", async () => {
+  const preload = await writeFakeNodeVersionPreload("20.11.0");
+  const pkg = JSON.parse(readFileSync(join(packageDirectory, "package.json"), "utf8"));
+  const result = spawnSync(
+    process.execPath,
+    ["--require", preload, join(packageDirectory, "bin", "install.cjs"), "mcp", "--version"],
+    { cwd: packageDirectory, encoding: "utf8" }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  // stdout is the MCP JSON-RPC channel, so the warning must never land there.
+  assert.equal(result.stdout.trim(), pkg.version);
+  assert.match(result.stderr, /Frenchie needs Node\.js 22 or newer, but this MCP server is running on Node\.js 20\.11\.0\./);
+  assert.match(result.stderr, /re-run `npx @lab94\/frenchie@latest install`/);
+});
+
+test("installer prints no Node.js warning on the minimum supported version", async () => {
+  const preload = await writeFakeNodeVersionPreload("22.0.0");
+  const result = spawnSync(
+    process.execPath,
+    ["--require", preload, join(packageDirectory, "bin", "install.cjs"), "mcp", "--version"],
+    { cwd: packageDirectory, encoding: "utf8" }
+  );
+
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.doesNotMatch(result.stderr, /Frenchie needs Node\.js/);
+});
+
 test("install without a detected tested agent falls back to the generic agent skill target", async () => {
   const projectDirectory = await mkdtemp(join(tmpdir(), "frenchie-skill-install-"));
   const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-skill-install-home-"));
@@ -2766,4 +2837,178 @@ test("install --global --dry-run scans without writing", async () => {
   // File on disk is unchanged.
   const after = readFileSync(join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), "utf8");
   assert.equal(after, before);
+});
+
+function readMethodDoc(...segments: string[]): string {
+  return readFileSync(join(packageDirectory, "method", ...segments), "utf8");
+}
+
+function walkMarkdownFiles(root: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(root)) {
+    const full = join(root, entry);
+    if (statSync(full).isDirectory()) {
+      files.push(...walkMarkdownFiles(full));
+    } else if (entry.endsWith(".md")) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+test("Lead / Implementer mode — workflow doc covers roles, gates, git, tracks, and status lines", () => {
+  const workflow = readMethodDoc("workflows", "lead-implementer.md");
+
+  for (const heading of [
+    "## When It Applies",
+    "## Roles",
+    "## Session Order",
+    "## Gates Before Code",
+    "## Git Conventions",
+    "## Parallel Tracks",
+    "## Status Lines",
+    "## Running the Implementer"
+  ]) {
+    assert.ok(workflow.toLowerCase().includes(heading.toLowerCase()), `workflow should have ${heading}`);
+  }
+
+  for (const phrase of [
+    "Lead",
+    "Implementer",
+    "Designer",
+    "Reader",
+    "Owner",
+    "fixable here",
+    "/fix-review",
+    "final commit",
+    "one topic at a time",
+    "decisions[]",
+    "away mode",
+    "PR-READY",
+    "QUESTIONS-CLEARED",
+    "PROTOTYPE-READY",
+    "BLOCKED"
+  ]) {
+    assert.ok(workflow.toLowerCase().includes(phrase.toLowerCase()), `workflow should mention ${phrase}`);
+  }
+
+  assert.match(workflow, /splits the findings:\s*\n\s*- \*\*fixable here\*\*/);
+  assert.match(workflow, /\/walkthrough/);
+  assert.match(workflow, /commit and push policy/i);
+  assert.match(workflow, /away-mode: deferred question/);
+  const awayStart = workflow.indexOf("Away mode");
+  const awaySection = workflow.slice(awayStart, workflow.indexOf("\n## ", awayStart));
+  assert.match(awaySection, /openQuestions\[\]/);
+  const close = workflow.indexOf("**Close.**");
+  assert.ok(close >= 0 && workflow.indexOf("/release-check", close) > close, "/release-check belongs to the Close step");
+  assert.match(readMethodDoc("workflows", "standard-feature.md"), /\/release-check`? when recommended/);
+});
+
+test("Lead / Implementer mode — orchestrator documents execution mode in the output contract", () => {
+  const orchestrator = readMethodDoc("commands", "frenchie-method.md");
+  const selected = orchestrator.indexOf("\n## Selected Workflow");
+  const roles = orchestrator.indexOf("\n## Roles / Execution Mode");
+  const current = orchestrator.indexOf("\n## Current State");
+
+  assert.ok(selected >= 0 && roles > selected && current > roles, "Roles / Execution Mode sits between Selected Workflow and Current State");
+  assert.match(orchestrator, /workflows\/lead-implementer\.md/);
+  assert.match(orchestrator, /Medium/);
+  assert.match(orchestrator, /Large/);
+  assert.match(orchestrator, /decisions\[\]/);
+});
+
+test("Lead / Implementer mode — handoff template carries the contract", () => {
+  const template = readMethodDoc("templates", "11-implementer-handoff.md");
+
+  assert.match(template, /artifactType: implementer-handoff/);
+  assert.match(template, /frenchieMethodVersion: 1/);
+  assert.match(template, /stage: task-plan/);
+
+  for (const pattern of [/cd </, /&&/, /never push/i, /dependency/i, /stop and report/i, /300 words/i, /pass\/fail/i, /kill/i, /secret/i, /commit policy/i]) {
+    assert.match(template, pattern);
+  }
+});
+
+test("Lead / Implementer mode — command docs link the workflow and carry mode rules", () => {
+  const expectations: Array<[string, RegExp[]]> = [
+    ["task-plan.md", [/11-implementer-handoff\.md/, /execution-mode/, /away mode/i, /away-mode: deferred question/]],
+    ["implement.md", [/11-implementer-handoff\.md/, /away-mode: deferred question/]],
+    ["pr-review.md", [/fixable here/i, /later/i]],
+    ["fix-review.md", [/same Implementer/i, /failing test/i]],
+    ["job-done.md", [/push once/i, /push policy/i, /CI once/i, /draft/i, /merge/i]],
+    ["run-test.md", [/final commit/i]]
+  ];
+
+  for (const [file, patterns] of expectations) {
+    const text = readMethodDoc("commands", file);
+    assert.match(text, /workflows\/lead-implementer\.md/, `${file} should link the workflow`);
+    for (const pattern of patterns) {
+      assert.match(text, pattern, `${file} should match ${pattern}`);
+    }
+  }
+});
+
+test("Lead / Implementer mode — create-pr exception lives inside the PR template", () => {
+  const createPr = readMethodDoc("commands", "create-pr.md");
+  const template = createPr.indexOf("## PR Description Template");
+  assert.ok(template >= 0);
+  const mentions = createPr.match(/lead-implementer/g) ?? [];
+  assert.equal(mentions.length, 1, "create-pr.md should mention the workflow once");
+  const afterTemplate = createPr.slice(template);
+  assert.match(afterTemplate, /Exception/);
+  assert.match(afterTemplate, /workflows\/lead-implementer\.md/);
+});
+
+test("Lead / Implementer mode — design doc defines the clickable prototype gate", () => {
+  const design = readMethodDoc("commands", "design.md");
+
+  for (const phrase of ["index.html", "proto.js", "proto.css", "preset", "theme", "http", "Designer", "decisions[]"]) {
+    assert.ok(design.includes(phrase), `design.md should mention ${phrase}`);
+  }
+});
+
+test("Lead / Implementer mode — every adapter explains how to run the Implementer", () => {
+  for (const host of ["claude-code", "codex", "cursor", "antigravity", "generic"]) {
+    const routing = readMethodDoc("adapters", host, "routing.md");
+    const start = routing.indexOf("## Running the Implementer");
+    assert.ok(start >= 0, `${host} should have a Running the Implementer section`);
+    const section = routing.slice(start);
+    assert.match(section, /11-implementer-handoff\.md/, `${host} should name the handoff`);
+    assert.match(section, /second [\w ]{0,20}(session|agent|chat)/i, `${host} should describe a second session`);
+    assert.match(section, /role switch/i, `${host} should describe the role switch`);
+    assert.match(section, /lower assurance/i, `${host} should flag lower assurance`);
+    assert.match(section, /diff/i, `${host} should say the Lead reviews only the diff`);
+    if (host === "claude-code") assert.doesNotMatch(section, /run_in_background/);
+    if (host === "antigravity") assert.match(section, /second Antigravity session/i);
+  }
+});
+
+test("Lead / Implementer mode — Method docs stay host-neutral outside adapters", () => {
+  const methodRoot = join(packageDirectory, "method");
+  const files = walkMarkdownFiles(methodRoot).filter((file) => !file.includes(`${join(methodRoot, "adapters")}`));
+  assert.ok(files.length > 0);
+
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(
+      text,
+      /\b(opus|sonnet|haiku|gpt-\d|subagent_type|run_in_background|SendMessage)\b/i,
+      `${file} should not name vendor models or host tools`
+    );
+  }
+});
+
+test("Lead / Implementer mode — shipped Method docs hold nothing private", () => {
+  const files = [
+    ...walkMarkdownFiles(join(packageDirectory, "method")),
+    join(packageDirectory, "skills", "frenchie-method", "SKILL.md")
+  ];
+
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(text, /[\u0E00-\u0E7F]/, `${file} should not contain Thai text`);
+    assert.doesNotMatch(text, /github\.com\/Lab94\/frenchie(?!-skill)/, `${file} should not link the private repo`);
+    assert.doesNotMatch(text, /\/Users\//, `${file} should not contain user home paths`);
+    assert.doesNotMatch(text, /\.nvm\//, `${file} should not contain version-manager paths`);
+  }
 });

@@ -10,16 +10,16 @@ Aliases: `/frenchie-redo`.
 
 | Argument | Artifact | Downstream cascade |
 |----------|----------|--------------------|
-| `requirement` | `01-requirement.md` | `02-acceptance-criteria.md`, `03-test-case.md`, `04-implementation-plan.md`, `05-design.md`, `06-test-report.md`, `09-release-checklist.md` |
-| `qa-analysis` | `03-test-case.md` | `04-implementation-plan.md`, `06-test-report.md`, `09-release-checklist.md` |
-| `design` | `05-design.md` | `04-implementation-plan.md`, `06-test-report.md`, `09-release-checklist.md` |
-| `sa-analysis` | `04-implementation-plan.md` | `06-test-report.md`, `09-release-checklist.md` |
+| `requirement` | `01-requirement.md` | `02-acceptance-criteria.md`, `03-test-case.md`, `04-implementation-plan.md`, `05-design.md`, `11-implementer-handoff.md`, `06-test-report.md`, `09-release-checklist.md` |
+| `qa-analysis` | `03-test-case.md` | `04-implementation-plan.md`, `11-implementer-handoff.md`, `06-test-report.md`, `09-release-checklist.md` |
+| `design` | `05-design.md` | `04-implementation-plan.md`, `11-implementer-handoff.md`, `06-test-report.md`, `09-release-checklist.md` |
+| `sa-analysis` | `04-implementation-plan.md` | `11-implementer-handoff.md`, `06-test-report.md`, `09-release-checklist.md` |
 | `run-test` | `06-test-report.md` | `09-release-checklist.md` |
 | `walkthrough` | `07-walkthrough.md` | `08-review-report.md`, `09-release-checklist.md` |
 | `pr-review` | `08-review-report.md` | `09-release-checklist.md` |
 | `release-check` | `09-release-checklist.md` | (none) |
 
-`security-review` and `task-plan` do not produce a single canonical artifact — `/redo` does not accept them as direct stages. To redo security analysis, redo the upstream stage (`requirement` or `sa-analysis`) and re-invoke `/security-review`.
+`security-review` and `task-plan` do not produce a single canonical artifact — `/redo` does not accept them as direct stages. To redo security analysis, redo the upstream stage (`requirement` or `sa-analysis`) and re-invoke `/security-review`. `/task-plan` writes `11-implementer-handoff.md` only in Lead / Implementer mode; to refresh it, redo the upstream stage and re-run `/task-plan`.
 
 If `/redo design` changes user-facing affordances (button labels, control visibility, flow ordering), also `/redo qa-analysis` afterward. The cascade table does not auto-invalidate `qa-analysis` on `design` because most design redos are visual (color, spacing, typography) and do not affect Gherkin scenarios — but the moment a label or control changes, scenarios like *"Then the user clicks Save"* become stale and the test cases need a refresh. The chain is manual to keep the common case (visual tweaks) cheap.
 

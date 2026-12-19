@@ -28,6 +28,12 @@ Tier 1 commands are production-depth. Most commands also have a `/frenchie-*` al
 
 `/frenchie-method` routes the full workflow. Direct commands such as `/requirement`, `/qa-analysis`, or `/run-test` can be used standalone; they warn when Method context is incomplete and continue from current chat/repo context when the user confirms.
 
+## Roles
+
+Medium and Large tasks run in Lead / Implementer mode by default. The Lead plans, clears gates with the owner, and reviews. A separate Implementer builds and tests from a written handoff, `11-implementer-handoff.md`. Smaller tasks may use a single agent.
+
+See `workflows/lead-implementer.md` for the workflow. Each `adapters/<host>/routing.md` says how that host runs the Implementer.
+
 ## Route 1 Scope
 
 This package foundation includes command docs, workflow guidance, templates, adapter notes, and config runtime helpers. It does not create a hosted orchestrator or a new coding agent.

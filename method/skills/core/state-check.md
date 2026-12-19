@@ -26,6 +26,9 @@ Artifact keys in `state.json.artifacts` must use canonical filenames with `.md` 
 - `08-review-report.md`
 - `09-release-checklist.md`
 - `10-postmortem.md`
+- `11-implementer-handoff.md`
+
+`11-implementer-handoff.md` exists only when the task runs in Lead / Implementer mode (`workflows/lead-implementer.md`).
 
 Do not invent numbered files or standalone Method artifacts for command names. For example, `/qa-analysis` writes `03-test-case.md`, `/sa-analysis` writes `04-implementation-plan.md`, and `/security-review` updates the security/risk sections of `04-implementation-plan.md` instead of creating `security-review.md`.
 

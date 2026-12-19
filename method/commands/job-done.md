@@ -4,6 +4,18 @@ Close the Method workflow.
 
 Verify gates, record final state, summarize artifacts/tests/release status, and ask before cleanup. Destructive worktree or branch cleanup requires explicit approval. Frenchie does not auto-archive or auto-delete completed feature folders — they stay in place by default.
 
+## Lead / Implementer Mode
+
+In Lead / Implementer mode (`workflows/lead-implementer.md`), the Lead closes the task:
+
+1. Merge the latest default branch and rerun the gate.
+2. Check any measured Done-when on the final commit.
+3. Follow the project's commit and push policy (for example, commit and push only when the owner asks). Push once.
+4. Open the PR ready for review, not as a draft. Use the headings from project rules, or the defaults in the workflow.
+5. Read CI once; never poll.
+6. Never merge without the owner's standing permission.
+7. When a coordinating session runs, send it the status line.
+
 ## Cleanup Policy
 
 Frenchie's policy on completed feature folders is opt-in only:

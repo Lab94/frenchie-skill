@@ -10,6 +10,8 @@ Alias: `/frenchie-create-pr`.
 
 Use this exact section order. Each section is required even if the answer is "none" — make absence explicit.
 
+Exception: in Lead / Implementer mode, the PR body uses the headings from project rules, or the defaults in `workflows/lead-implementer.md`. They replace the sections below. Put rollback, flag, and artifact-link notes in Summary.
+
 ```markdown
 ## Problem
 
