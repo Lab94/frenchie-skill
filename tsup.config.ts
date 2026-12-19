@@ -7,7 +7,7 @@ export default defineConfig([
     dts: true,
     clean: true,
     sourcemap: false,
-    target: "node18",
+    target: "node22",
     platform: "node"
   },
   {
@@ -15,7 +15,7 @@ export default defineConfig([
     format: ["cjs"],
     bundle: true,
     platform: "node",
-    target: "node18",
+    target: "node22",
     sourcemap: false,
     clean: false,
     outExtension() {
