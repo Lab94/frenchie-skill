@@ -150,3 +150,5 @@ When this package is available locally, Method source lives under `method/`:
 - `method/templates/` artifact templates
 - `method/workflows/` task-type flows
 - `method/adapters/` agent routing notes
+
+Paths named inside those docs are relative to `method/`.

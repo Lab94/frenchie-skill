@@ -524,16 +524,41 @@ function readSkillBody(skillName) {
   return content.replace(/^---[\s\S]*?---\n*/, "").trim();
 }
 
-function readInstallInstructions() {
+// Where each agent's copy of the Method tree lives, relative to the project root (posix style,
+// because the text is read by agents, not by the file system).
+const METHOD_ROOT_CLAUDE = ".claude/frenchie-method/method";
+const METHOD_ROOT_CODEX = ".agents/skills/frenchie-method/method";
+const METHOD_ROOT_AGENT = ".agent/skills/frenchie-method/method";
+
+const METHOD_SECTION_PATTERN = "adapters|commands|references|skills|templates|workflows";
+
+/**
+ * Rewrite backticked Method paths such as `workflows/spike.md` to the path the file has in the
+ * installed project, e.g. `.claude/frenchie-method/method/workflows/spike.md`. A path is only
+ * rewritten when it starts with a Method folder (an optional `method/` in front is dropped) and
+ * exists in the package. For a placeholder such as `adapters/<host>/routing.md` the folder before
+ * the `<` has to exist. Everything else stays as written.
+ */
+function linkMethodPaths(text, root) {
+  const pattern = new RegExp("`(?:method/)?((?:" + METHOD_SECTION_PATTERN + ")/[^`\\s]*)`", "g");
+  return text.replace(/`(?:method\/)`/g, "`" + root + "/`").replace(pattern, (match, rest) => {
+    const checked = rest.includes("<") ? rest.slice(0, rest.indexOf("<")) : rest;
+    if (!fs.existsSync(path.join(METHOD_DIR, checked))) return match;
+    return "`" + root + "/" + rest + "`";
+  });
+}
+
+function readInstallInstructions(methodRoot) {
   const parts = [readSkillBody("frenchie"), readSkillBody("frenchie-method")].filter(Boolean);
-  return parts.join("\n\n---\n\n");
+  const text = parts.join("\n\n---\n\n");
+  return methodRoot ? linkMethodPaths(text, methodRoot) : text;
 }
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function copyMethodCommands(destDir) {
+function copyMethodCommands(destDir, methodRoot) {
   const commandsSrc = path.join(METHOD_DIR, "commands");
   if (!fs.existsSync(commandsSrc)) return;
   fs.mkdirSync(destDir, { recursive: true });
@@ -541,15 +566,15 @@ function copyMethodCommands(destDir) {
   for (const file of fs.readdirSync(commandsSrc)) {
     if (!file.endsWith(".md")) continue;
     const sourcePath = path.join(commandsSrc, file);
-    copyCommandFile(sourcePath, path.join(destDir, file));
+    copyCommandFile(sourcePath, path.join(destDir, file), methodRoot);
     for (const aliasFile of METHOD_COMMAND_ALIASES[file] ?? []) {
-      copyCommandFile(sourcePath, path.join(destDir, aliasFile));
+      copyCommandFile(sourcePath, path.join(destDir, aliasFile), methodRoot);
     }
   }
   if (fs.existsSync(prdRouter)) {
     for (const file of PRD_METHOD_COMMAND_FILES) {
-      copyCommandFile(prdRouter, path.join(destDir, file));
-      copyCommandFile(prdRouter, path.join(destDir, `frenchie-${file}`));
+      copyCommandFile(prdRouter, path.join(destDir, file), methodRoot);
+      copyCommandFile(prdRouter, path.join(destDir, `frenchie-${file}`), methodRoot);
     }
   }
 }
@@ -584,7 +609,7 @@ When invoked:
 
 1. Treat the user's message as a Frenchie Method command invocation.
 2. Read \`.agents/skills/frenchie-method/SKILL.md\` for Method runtime rules.
-3. Read \`.agents/skills/frenchie-method/method/commands/${canonicalFile}\` and follow that command.
+3. Read \`.agents/skills/frenchie-method/method/commands/${canonicalFile}\` and follow that command. Method paths in that command are relative to \`.agents/skills/frenchie-method/method/\`.
 4. Read \`.frenchie/method.config.json.skillTriggers["${triggerKey}"]\`; if absent and this is an alias, also check \`.skillTriggers["${canonicalCommandName}"]\`.
 5. Preserve the exact invoked command name \`/${commandName}\` in chat output or artifact notes when relevant.
 
@@ -617,8 +642,12 @@ function installCodexMethodCommandSkills(destRoot) {
   }
 }
 
-function copyCommandFile(sourcePath, destPath) {
-  fs.copyFileSync(sourcePath, destPath);
+function copyCommandFile(sourcePath, destPath, methodRoot) {
+  if (methodRoot) {
+    fs.writeFileSync(destPath, linkMethodPaths(fs.readFileSync(sourcePath, "utf8"), methodRoot));
+  } else {
+    fs.copyFileSync(sourcePath, destPath);
+  }
   console.log(`  + ${path.relative(PROJECT_ROOT, destPath)}`);
 }
 
@@ -626,6 +655,15 @@ function copyMethodSourceDepth(destDir) {
   const dest = path.join(destDir, "method");
   copyDir(METHOD_DIR, dest);
   console.log(`  + ${path.relative(PROJECT_ROOT, dest)}/`);
+}
+
+// Installs only the Method tree (no SKILL.md) for agents that read their rules from one file.
+function installSharedMethodTree(dryRun) {
+  if (dryRun) {
+    console.log(`  [plan] copy Method source into ${METHOD_ROOT_AGENT}/`);
+    return;
+  }
+  copyMethodSourceDepth(projectPath(".agent", "skills", "frenchie-method"));
 }
 
 const SKILL_MARKER_START = "<!-- frenchie-skill -->";
@@ -679,6 +717,7 @@ function installClaudeSkill(dryRun) {
   if (dryRun) {
     console.log("  [plan] copy .claude/commands/*.md");
     console.log("  [plan] copy Method commands into .claude/commands/");
+    console.log(`  [plan] copy Method source into ${METHOD_ROOT_CLAUDE}/`);
     console.log("  [plan] upsert .claude/instructions.md");
     return;
   }
@@ -688,17 +727,20 @@ function installClaudeSkill(dryRun) {
     fs.copyFileSync(path.join(commandsSrc, file), path.join(commandsDir, file));
     console.log(`  + .claude/commands/${file}`);
   }
-  copyMethodCommands(commandsDir);
-  upsertBlock(instructionsFile, readInstallInstructions());
+  copyMethodCommands(commandsDir, METHOD_ROOT_CLAUDE);
+  copyMethodSourceDepth(projectPath(".claude", "frenchie-method"));
+  upsertBlock(instructionsFile, readInstallInstructions(METHOD_ROOT_CLAUDE));
 }
 
 function installCursorSkill(dryRun) {
   const rulesFile = projectPath(".cursorrules");
   if (dryRun) {
     console.log("  [plan] upsert .cursorrules");
+    installSharedMethodTree(true);
     return;
   }
-  upsertBlock(rulesFile, readInstallInstructions());
+  installSharedMethodTree(false);
+  upsertBlock(rulesFile, readInstallInstructions(METHOD_ROOT_AGENT));
 }
 
 function installCodexSkill(dryRun) {
@@ -725,16 +767,18 @@ function installCodexSkill(dryRun) {
   console.log(`  + .agents/skills/frenchie-method/SKILL.md`);
   copyMethodSourceDepth(codexMethodSkillDir);
   installCodexMethodCommandSkills(projectPath(".agents", "skills"));
-  upsertBlock(agentsFile, readInstallInstructions());
+  upsertBlock(agentsFile, readInstallInstructions(METHOD_ROOT_CODEX));
 }
 
 function installWindsurfSkill(dryRun) {
   const rulesFile = projectPath(".windsurfrules");
   if (dryRun) {
     console.log("  [plan] upsert .windsurfrules");
+    installSharedMethodTree(true);
     return;
   }
-  upsertBlock(rulesFile, readInstallInstructions());
+  installSharedMethodTree(false);
+  upsertBlock(rulesFile, readInstallInstructions(METHOD_ROOT_AGENT));
 }
 
 function installAntigravitySkill(dryRun) {
@@ -745,28 +789,34 @@ function installVSCodeSkill(dryRun) {
   const instructionsFile = projectPath(".github", "copilot-instructions.md");
   if (dryRun) {
     console.log("  [plan] upsert .github/copilot-instructions.md");
+    installSharedMethodTree(true);
     return;
   }
+  installSharedMethodTree(false);
   fs.mkdirSync(path.dirname(instructionsFile), { recursive: true });
-  upsertBlock(instructionsFile, readInstallInstructions());
+  upsertBlock(instructionsFile, readInstallInstructions(METHOD_ROOT_AGENT));
 }
 
 function installGeminiSkill(dryRun) {
   const rulesFile = projectPath("GEMINI.md");
   if (dryRun) {
     console.log("  [plan] upsert GEMINI.md");
+    installSharedMethodTree(true);
     return;
   }
-  upsertBlock(rulesFile, readInstallInstructions());
+  installSharedMethodTree(false);
+  upsertBlock(rulesFile, readInstallInstructions(METHOD_ROOT_AGENT));
 }
 
 function installZedSkill(dryRun) {
   const rulesFile = projectPath(".rules");
   if (dryRun) {
     console.log("  [plan] upsert .rules");
+    installSharedMethodTree(true);
     return;
   }
-  upsertBlock(rulesFile, readInstallInstructions());
+  installSharedMethodTree(false);
+  upsertBlock(rulesFile, readInstallInstructions(METHOD_ROOT_AGENT));
 }
 
 function installGenericAgentSkill(dryRun) {

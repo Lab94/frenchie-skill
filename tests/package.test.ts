@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   FRENCHIE_KIT_COMMANDS,
@@ -3010,5 +3010,139 @@ test("Lead / Implementer mode — shipped Method docs hold nothing private", () 
     assert.doesNotMatch(text, /github\.com\/Lab94\/frenchie(?!-skill)/, `${file} should not link the private repo`);
     assert.doesNotMatch(text, /\/Users\//, `${file} should not contain user home paths`);
     assert.doesNotMatch(text, /\.nvm\//, `${file} should not contain version-manager paths`);
+  }
+});
+
+const METHOD_TREE_BY_TARGET: Record<string, string[]> = {
+  claude: [".claude", "frenchie-method", "method"],
+  codex: [".agents", "skills", "frenchie-method", "method"],
+  antigravity: [".agent", "skills", "frenchie-method", "method"],
+  cursor: [".agent", "skills", "frenchie-method", "method"],
+  windsurf: [".agent", "skills", "frenchie-method", "method"],
+  vscode: [".agent", "skills", "frenchie-method", "method"],
+  gemini: [".agent", "skills", "frenchie-method", "method"],
+  zed: [".agent", "skills", "frenchie-method", "method"],
+  generic: [".agent", "skills", "frenchie-method", "method"]
+};
+
+const METHOD_SECTIONS = "adapters|commands|references|skills|templates|workflows";
+
+// Backticked paths into the Method tree, e.g. `workflows/spike.md` or `<prefix>/method/templates/`.
+// A path such as `.claude/commands/*.md` is the agent's own folder, not Method's, so it is not matched.
+function methodPathReferences(text: string): string[] {
+  const pattern = new RegExp("`((?:(?:[\\w.-]+/)*method/)?(?:" + METHOD_SECTIONS + ")/[^`\\s]*)`", "g");
+  return [...text.matchAll(pattern)].map((match) => match[1] ?? "");
+}
+
+// `adapters/<host>/routing.md` stands for one file per host, so check the folder before the placeholder.
+function withoutPlaceholder(reference: string): string {
+  return reference.includes("<") ? reference.slice(0, reference.indexOf("<")) : reference;
+}
+
+async function runInstaller(args: string[], projectDirectory?: string) {
+  const cwd = projectDirectory ?? (await mkdtemp(join(tmpdir(), "frenchie-method-files-")));
+  const fakeHome = await mkdtemp(join(tmpdir(), "frenchie-method-files-home-"));
+  const result = spawnSync("node", [join(packageDirectory, "bin", "install.cjs"), ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, HOME: fakeHome, FRENCHIE_API_KEY: "" }
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return { cwd, stdout: result.stdout };
+}
+
+for (const [target, treeSegments] of Object.entries(METHOD_TREE_BY_TARGET)) {
+  test(`install --agent ${target} installs every Method file that the installed docs name`, async () => {
+    const { cwd } = await runInstaller(["install", "--agent", target, "--non-interactive"]);
+    const methodSource = join(packageDirectory, "method");
+    const installedTree = join(cwd, ...treeSegments);
+
+    const shipped = walkMarkdownFiles(methodSource).map((file) => relative(methodSource, file));
+    assert.ok(shipped.length > 0, `${target}: the package should ship Method files`);
+    for (const file of shipped) {
+      assert.ok(existsSync(join(installedTree, file)), `${target}: ${file} should be installed`);
+    }
+
+    // Docs inside the tree use paths relative to it and are covered by the next test. A skill file
+    // next to the tree (Codex, Antigravity) may also name paths relative to its own folder.
+    // Rules files without a .md extension (.cursorrules, .windsurfrules, .rules) hold the inlined rules.
+    const plainRulesFiles = [".cursorrules", ".windsurfrules", ".rules"].map((name) => join(cwd, name)).filter(existsSync);
+    const installedDocs = [...walkMarkdownFiles(cwd), ...plainRulesFiles].filter((file) => !file.startsWith(installedTree + sep));
+    let checked = 0;
+    for (const file of installedDocs) {
+      for (const reference of methodPathReferences(readFileSync(file, "utf8"))) {
+        const path = withoutPlaceholder(reference);
+        const bases = file.endsWith(`${sep}SKILL.md`) ? [cwd, dirname(file)] : [cwd];
+        assert.ok(
+          bases.some((base) => existsSync(join(base, path))),
+          `${target}: ${relative(cwd, file)} names ${reference}, which is not in the project`
+        );
+        checked += 1;
+      }
+    }
+    assert.ok(checked > 0, `${target}: expected at least one Method path in the installed docs`);
+  });
+}
+
+test("Method docs only name Method files that ship in the package", () => {
+  const methodSource = join(packageDirectory, "method");
+  for (const file of walkMarkdownFiles(methodSource)) {
+    for (const reference of methodPathReferences(readFileSync(file, "utf8"))) {
+      const path = withoutPlaceholder(reference).replace(/^method\//, "");
+      assert.ok(existsSync(join(methodSource, path)), `${relative(methodSource, file)} names ${reference}, which does not ship`);
+    }
+  }
+});
+
+test("Claude Code commands name the installed Method path, not a path relative to the package", async () => {
+  const { cwd } = await runInstaller(["install", "--agent", "claude", "--non-interactive"]);
+  const command = readFileSync(join(cwd, ".claude", "commands", "frenchie-method.md"), "utf8");
+  assert.match(command, /`\.claude\/frenchie-method\/method\/workflows\/lead-implementer\.md`/);
+  assert.equal(existsSync(join(cwd, ".claude", "skills")), false, "a .claude skill would shadow /frenchie-method");
+});
+
+test("Codex command wrappers say which folder Method paths are relative to", async () => {
+  const { cwd } = await runInstaller(["install", "--agent", "codex", "--non-interactive"]);
+  const wrapper = readFileSync(join(cwd, ".agents", "skills", "task-plan", "SKILL.md"), "utf8");
+  assert.match(wrapper, /relative to `\.agents\/skills\/frenchie-method\/method\/`/);
+});
+
+for (const [target, name] of [
+  ["claude", "Claude Code"],
+  ["cursor", "Cursor"],
+  ["windsurf", "Windsurf"],
+  ["gemini", "Gemini CLI"],
+  ["zed", "Zed"]
+] as const) {
+  test(`Method files from install --agent ${target} do not make auto-detect pick up another agent`, async () => {
+    const { cwd } = await runInstaller(["install", "--agent", target, "--non-interactive"]);
+    const { stdout } = await runInstaller(["install", "--dry-run", "--non-interactive"], cwd);
+    const detected = [...stdout.matchAll(/^ {2}\[([A-Z][^\]]*)\]$/gm)].map((match) => match[1]);
+    assert.deepEqual(detected, [name]);
+  });
+}
+
+test("update adds the Method files to a project that was installed without them", async () => {
+  const { cwd } = await runInstaller(["install", "--agent", "claude", "--non-interactive"]);
+  const tree = join(cwd, ".claude", "frenchie-method");
+  await rm(tree, { recursive: true, force: true });
+  await runInstaller(["update"], cwd);
+  assert.ok(existsSync(join(tree, "method", "workflows", "lead-implementer.md")), "update should restore the Method files");
+});
+
+test("install --dry-run lists the Method folder and writes nothing", async () => {
+  const { cwd, stdout } = await runInstaller(["install", "--agent", "claude", "--dry-run", "--non-interactive"]);
+  assert.match(stdout, /\[plan\] copy Method source into \.claude\/frenchie-method\/method\//);
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
+test("inlined rules do not name a bare `method/` folder that is missing from the project", async () => {
+  for (const [target, file] of [
+    ["claude", join(".claude", "instructions.md")],
+    ["cursor", ".cursorrules"]
+  ] as const) {
+    const { cwd } = await runInstaller(["install", "--agent", target, "--non-interactive"]);
+    const text = readFileSync(join(cwd, file), "utf8");
+    assert.equal(text.includes("`method/`"), false, `${target}: ${file} should not name a bare method/ folder`);
   }
 });
